@@ -232,6 +232,7 @@ const NewLeadModal: React.FC<NewLeadModalProps> = ({ isOpen, onClose, onSuccess 
                 <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white text-gray-900"
                   value={formData.pipelineStage} onChange={e => setFormData({...formData, pipelineStage: e.target.value})}>
                   <option value="New">New</option>
+                  <option value="Not Connected">Not Connected</option>
                   <option value="Contacted">Contacted</option>
                   <option value="Qualified">Qualified</option>
                   <option value="Proposal Sent">Proposal Sent</option>

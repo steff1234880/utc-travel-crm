@@ -138,8 +138,9 @@ export async function verifyLeadOwnership(
 export const getLeads = async (req: Request, res: Response) => {
   try {
     const { status, pipelineStageId, assignedToId } = req.query;
-    const where: any = {};
-    if (status) where.status = String(status);
+    const where: any = {
+      status: status ? String(status) : { notIn: ['ARCHIVED', 'DELETED'] }
+    };
     if (pipelineStageId) where.pipelineStageId = String(pipelineStageId);
     if (assignedToId) where.assignedToId = String(assignedToId);
 
@@ -152,9 +153,19 @@ export const getLeads = async (req: Request, res: Response) => {
     if (access.isSalesManager) {
       if (requestedScope !== 'all' && !assignedToId) {
         where.assignedToId = access.employeeId || '__NO_ASSIGNED_LEADS__';
+      } else if (!assignedToId) {
+        where.OR = [
+          { assignedToId: null },
+          { assignedTo: { status: 'ACTIVE' } }
+        ];
       }
     } else if (access.isOwnLeadsOnlyRole) {
       where.assignedToId = access.employeeId || '__NO_ASSIGNED_LEADS__';
+    } else if (!assignedToId) {
+      where.OR = [
+        { assignedToId: null },
+        { assignedTo: { status: 'ACTIVE' } }
+      ];
     }
 
     const leads = await prisma.salesLead.findMany({
@@ -185,6 +196,11 @@ export const getLeadById = async (req: Request, res: Response) => {
       include: {
         customer: true,
         pipelineStage: true,
+        enquiry: {
+          include: {
+            notes: { orderBy: { createdAt: 'desc' } }
+          }
+        },
         assignedTo: {
           include: {
             designation: true,
@@ -208,18 +224,23 @@ export const getLeadById = async (req: Request, res: Response) => {
       orConditions.push({ enquiryId: lead.enquiryId });
     }
     if (lead.customerId) {
-      orConditions.push({ 
+      orConditions.push({
         customerId: lead.customerId,
         salesLeadId: null,
         enquiryId: null
       });
     }
 
-    const followUps = await prisma.followUp.findMany({
+    const rawFollowUps = await prisma.followUp.findMany({
       where: { OR: orConditions },
       include: { employee: true },
-      orderBy: { scheduledFor: 'asc' }
+      orderBy: { scheduledFor: 'desc' }
     });
+
+    // Deduplicate by primary key ID
+    const followUpMap = new Map<string, any>();
+    rawFollowUps.forEach(fu => followUpMap.set(fu.id, fu));
+    const followUps = Array.from(followUpMap.values());
 
     res.json({ success: true, data: { ...lead, followUps } });
   } catch (error) {
@@ -373,27 +394,53 @@ export const createFollowUp = async (req: Request, res: Response) => {
     }
 
     const data = createFollowUpSchema.parse(req.body);
-    
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.userId },
-      include: { employee: true }
-    });
+    const leadRecord = ownership.lead;
 
-    if (!user?.employee) {
-      return res.status(400).json({ success: false, error: 'User has no associated employee record' });
+    let assignedEmpId = leadRecord?.assignedToId || null;
+
+    if (req.user?.userId) {
+      const user = await prisma.user.findUnique({
+        where: { id: req.user.userId },
+        include: { employee: true }
+      });
+      if (user?.employee) {
+        assignedEmpId = user.employee.id;
+      }
     }
+
+    if (!assignedEmpId) {
+      const fallbackEmp = await prisma.employee.findFirst({ where: { status: 'ACTIVE' } });
+      assignedEmpId = fallbackEmp?.id || null;
+    }
+
+    if (!assignedEmpId) {
+      return res.status(400).json({ success: false, error: 'No active employee found to assign follow-up' });
+    }
+
+    const scheduledDate = data.scheduledFor ? new Date(data.scheduledFor) : new Date();
 
     const followUp = await prisma.followUp.create({
       data: {
         salesLeadId: id,
+        enquiryId: leadRecord?.enquiryId || null,
+        customerId: leadRecord?.customerId || null,
         type: data.type,
         notes: data.notes,
-        scheduledFor: new Date(data.scheduledFor),
+        scheduledFor: isNaN(scheduledDate.getTime()) ? new Date() : scheduledDate,
         status: data.status || 'PENDING',
-        employeeId: user.employee.id
+        employeeId: assignedEmpId
       },
       include: { employee: true }
     });
+
+    await prisma.salesActivity.create({
+      data: {
+        salesLeadId: id,
+        employeeId: assignedEmpId,
+        action: 'FOLLOWUP_SCHEDULED',
+        description: `Follow-up (${followUp.type}) scheduled for ${followUp.scheduledFor.toLocaleString()}${followUp.notes ? `: ${followUp.notes}` : ''}`
+      }
+    }).catch(() => {});
 
     res.status(201).json({ success: true, data: followUp });
   } catch (error) {
@@ -532,33 +579,89 @@ export const updateLead = async (req: Request, res: Response) => {
         });
       }
 
-      // Add/Update FollowUp if date or notes provided
-      if (data.followUpDate || data.notes) {
-        const user = await tx.user.findUnique({ where: { id: req.user!.userId }, include: { employee: true } });
-        if (user?.employee) {
-          // Find if there is a pending followup
+      // Add/Update FollowUp ONLY if followUpDate or notes were actually modified from existing pending follow-up
+      if (data.followUpDate || (data.notes && data.notes.trim() !== '')) {
+        let assignedEmpId = existingLead.assignedToId || null;
+        if (req.user?.userId) {
+          const user = await tx.user.findUnique({ where: { id: req.user.userId }, include: { employee: true } });
+          if (user?.employee && user.employee.status === 'ACTIVE') {
+            assignedEmpId = user.employee.id;
+          }
+        }
+        if (!assignedEmpId) {
+          const fallbackEmp = await tx.employee.findFirst({ where: { status: 'ACTIVE' } });
+          assignedEmpId = fallbackEmp?.id || null;
+        }
+
+        if (assignedEmpId) {
+          // Find if there is an existing pending followup for this lead or linked enquiry
           const pendingFollowUp = await tx.followUp.findFirst({
-            where: { salesLeadId: id as string, status: 'PENDING' },
+            where: {
+              OR: [
+                { salesLeadId: id as string },
+                ...(existingLead.enquiryId ? [{ enquiryId: existingLead.enquiryId }] : [])
+              ],
+              status: 'PENDING'
+            },
             orderBy: { scheduledFor: 'asc' }
           });
-          
+
+          const parsedFollowUpDate = data.followUpDate ? new Date(data.followUpDate) : null;
+          const validFollowUpDate = parsedFollowUpDate && !isNaN(parsedFollowUpDate.getTime()) ? parsedFollowUpDate : null;
+          const trimmedNotes = data.notes !== undefined ? data.notes.trim() : undefined;
+
           if (pendingFollowUp) {
-            await tx.followUp.update({
-              where: { id: pendingFollowUp.id },
-              data: {
-                scheduledFor: data.followUpDate ? new Date(data.followUpDate) : undefined,
-                notes: data.notes !== undefined ? data.notes : undefined
-              }
-            });
-          } else if (data.followUpDate) {
+            const existingTimeMinute = Math.floor(new Date(pendingFollowUp.scheduledFor).getTime() / 60000);
+            const newTimeMinute = validFollowUpDate ? Math.floor(validFollowUpDate.getTime() / 60000) : existingTimeMinute;
+            const existingNotes = (pendingFollowUp.notes || '').trim();
+            const newNotes = trimmedNotes !== undefined && trimmedNotes !== '' ? trimmedNotes : existingNotes;
+
+            const hasFollowUpChanged =
+              newTimeMinute !== existingTimeMinute ||
+              newNotes !== existingNotes ||
+              !pendingFollowUp.salesLeadId ||
+              (existingLead.enquiryId && !pendingFollowUp.enquiryId);
+
+            if (hasFollowUpChanged) {
+              await tx.followUp.update({
+                where: { id: pendingFollowUp.id },
+                data: {
+                  salesLeadId: id as string,
+                  enquiryId: existingLead.enquiryId || pendingFollowUp.enquiryId,
+                  scheduledFor: validFollowUpDate || undefined,
+                  notes: trimmedNotes !== undefined && trimmedNotes !== '' ? trimmedNotes : undefined
+                }
+              });
+
+              await tx.salesActivity.create({
+                data: {
+                  salesLeadId: id as string,
+                  employeeId: assignedEmpId,
+                  action: 'FOLLOWUP_UPDATED',
+                  description: `Follow-up updated${validFollowUpDate ? ` for ${validFollowUpDate.toLocaleString()}` : ''}${trimmedNotes ? `: ${trimmedNotes}` : ''}`
+                }
+              });
+            }
+          } else {
             await tx.followUp.create({
               data: {
                 salesLeadId: id as string,
+                enquiryId: existingLead.enquiryId || null,
+                customerId: existingLead.customerId,
                 type: 'Call',
-                scheduledFor: new Date(data.followUpDate),
-                notes: data.notes || '',
-                employeeId: user.employee.id,
+                scheduledFor: validFollowUpDate || new Date(),
+                notes: trimmedNotes || '',
+                employeeId: assignedEmpId,
                 status: 'PENDING'
+              }
+            });
+
+            await tx.salesActivity.create({
+              data: {
+                salesLeadId: id as string,
+                employeeId: assignedEmpId,
+                action: 'FOLLOWUP_SCHEDULED',
+                description: `Follow-up scheduled${validFollowUpDate ? ` for ${validFollowUpDate.toLocaleString()}` : ''}${trimmedNotes ? `: ${trimmedNotes}` : ''}`
               }
             });
           }
@@ -596,6 +699,14 @@ export const updateLead = async (req: Request, res: Response) => {
 export const deleteLead = async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
+    const access = await getLeadAccessContext(req);
+    if (!access.isSuperOrAdmin && !access.isSalesManager) {
+      return res.status(403).json({
+        success: false,
+        error: 'Access denied: Only Sales Managers, Admins, and Super Admins can delete leads.'
+      });
+    }
+
     const ownership = await verifyLeadOwnership(id, req);
     if (!ownership.allowed) {
       return res.status(ownership.statusCode).json({ success: false, error: ownership.error });

@@ -33,7 +33,7 @@ router.get('/', authenticate, requireModuleAccess('Sales CRM'), getLeads);
 router.get('/:id', authenticate, requireModuleAccess('Sales CRM'), getLeadById);
 router.post('/', authenticate, requireModuleAccess('Sales CRM'), createLead);
 router.patch('/:id', authenticate, requireModuleAccess('Sales CRM'), updateLead);
-router.delete('/:id', authenticate, requireModuleAccess('Sales CRM'), deleteLead);
+router.delete('/:id', authenticate, managerAndAdminRoles, deleteLead);
 router.patch('/:id/stage', authenticate, requireModuleAccess('Sales CRM'), updateLeadStage);
 
 // Lead Assignment Actions

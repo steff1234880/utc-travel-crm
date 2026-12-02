@@ -39,6 +39,12 @@ router.post('/:id/notes', authenticate, requireModuleAccess('Enquiries'), addNot
 router.post('/:id/followups', authenticate, requireModuleAccess('Enquiries'), scheduleFollowUp);
 router.patch('/followups/:followUpId', authenticate, requireModuleAccess('Enquiries'), updateFollowUp);
 router.patch('/:id/followups/:followUpId', authenticate, requireModuleAccess('Enquiries'), updateFollowUp);
-router.delete('/:id', authenticate, requireModuleAccess('Enquiries'), deleteEnquiry);
+router.delete(
+  '/:id',
+  authenticate,
+  requireModuleAccess('Enquiries'),
+  authorizeRole(['CEO / Super Admin', 'SUPER_ADMIN', 'CEO', 'Admin', 'ADMIN', 'Sales Manager', 'SALES_MANAGER']),
+  deleteEnquiry
+);
 
 export default router;

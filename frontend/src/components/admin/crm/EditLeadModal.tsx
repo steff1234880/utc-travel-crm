@@ -10,6 +10,7 @@ interface EditLeadModalProps {
 
 const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSuccess, lead }) => {
   const [loading, setLoading] = useState(false);
+  const [initialFormData, setInitialFormData] = useState<typeof formData | null>(null);
   
   const [formData, setFormData] = useState({
     title: '',
@@ -25,7 +26,22 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
 
   useEffect(() => {
     if (isOpen && lead) {
-      setFormData({
+      const pendingFollowUp = Array.isArray(lead.followUps)
+        ? lead.followUps.find((f: any) => f.status === 'PENDING') || lead.followUps[0]
+        : null;
+
+      let formattedDate = '';
+      if (pendingFollowUp?.scheduledFor) {
+        try {
+          const d = new Date(pendingFollowUp.scheduledFor);
+          if (!isNaN(d.getTime())) {
+            const offset = d.getTimezoneOffset() * 60000;
+            formattedDate = new Date(d.getTime() - offset).toISOString().slice(0, 16);
+          }
+        } catch {}
+      }
+
+      const initial = {
         title: lead.title || '',
         source: lead.source || '',
         pipelineStage: lead.pipelineStage?.name || '',
@@ -33,9 +49,11 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
         lastName: lead.customer?.lastName || '',
         email: lead.customer?.email || '',
         phone: lead.customer?.phone || '',
-        followUpDate: '',
-        notes: ''
-      });
+        followUpDate: formattedDate,
+        notes: pendingFollowUp?.notes || ''
+      };
+      setFormData(initial);
+      setInitialFormData(initial);
     }
   }, [isOpen, lead]);
 
@@ -43,6 +61,10 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (initialFormData && JSON.stringify(formData) === JSON.stringify(initialFormData)) {
+      onClose();
+      return;
+    }
     setLoading(true);
 
     try {
@@ -112,6 +134,7 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
               <select className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white text-gray-900"
                 value={formData.pipelineStage} onChange={e => setFormData({...formData, pipelineStage: e.target.value})}>
                 <option value="New">New</option>
+                <option value="Not Connected">Not Connected</option>
                 <option value="Contacted">Contacted</option>
                 <option value="Qualified">Qualified</option>
                 <option value="Proposal Sent">Proposal Sent</option>

@@ -145,17 +145,27 @@ export const getTimeline = async (req: Request, res: Response): Promise<void> =>
       });
     });
 
-    // 2. Fetch Follow-ups
+    // 2. Fetch Follow-ups (strictly scoped for LEAD/ENQUIRY so follow-ups from other leads of the same customer do not leak)
+    const followUpOrConditions: any[] = [
+      { enquiryId: { in: relatedIds } },
+      { salesLeadId: { in: relatedIds } },
+      { quotationId: { in: relatedIds } },
+      { bookingPrepId: { in: relatedIds } },
+      { tourId: { in: relatedIds } }
+    ];
+    if (entityType.toUpperCase() === 'CUSTOMER') {
+      followUpOrConditions.push({ customerId: { in: relatedIds } });
+    } else {
+      followUpOrConditions.push({
+        customerId: { in: relatedIds },
+        salesLeadId: null,
+        enquiryId: null
+      });
+    }
+
     const followUps = await prisma.followUp.findMany({
       where: {
-        OR: [
-          { enquiryId: { in: relatedIds } },
-          { salesLeadId: { in: relatedIds } },
-          { customerId: { in: relatedIds } },
-          { quotationId: { in: relatedIds } },
-          { bookingPrepId: { in: relatedIds } },
-          { tourId: { in: relatedIds } }
-        ]
+        OR: followUpOrConditions
       },
       include: { employee: true },
       orderBy: { scheduledFor: 'desc' }

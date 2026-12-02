@@ -5,6 +5,7 @@ import { validateProductionEnvironment } from './utils/envSecurityValidator';
 validateProductionEnvironment();
 
 import express from 'express';
+import { startUpgrowWebhookRecovery } from './controllers/upgrowWhatsAppController';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
 import blogRoutes from './routes/blogRoutes';
@@ -127,6 +128,9 @@ const server = app.listen(PORT, HOST, () => {
   seedRbac().catch((err) => {
     console.warn('⚠️ Background RBAC seeding warning:', err?.message || err);
   });
+
+  // Recover WhatsApp webhook rows that were saved but not processed (e.g. restart after HTTP 200)
+  startUpgrowWebhookRecovery();
 });
 
 // Graceful shutdown handling for container environments (Render/Docker)

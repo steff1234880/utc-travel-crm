@@ -31,6 +31,7 @@ const LeadKanbanBoard = () => {
   const canAssignLeads = hasRole(['Sales Manager', 'CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN']) ||
     hasPermission('sales_crm:manage') ||
     hasPermission('sales_crm:assign');
+  const canDeleteLeads = hasRole(['Sales Manager', 'SALES_MANAGER', 'CEO / Super Admin', 'SUPER_ADMIN', 'CEO', 'Admin', 'ADMIN']);
 
   const canManageLeadCard = (lead: any) => {
     if (canManageSettings || isSalesManager) return true;
@@ -216,7 +217,7 @@ const LeadKanbanBoard = () => {
                           <Edit2 className="w-4 h-4" />
                         </button>
                       )}
-                      {isOwnOrAdmin && (
+                      {canDeleteLeads && isOwnOrAdmin && (
                         <button
                           onClick={(e) => handleDeleteLead(e, lead.id)}
                           className="text-gray-400 hover:text-red-600"
@@ -254,6 +255,23 @@ const LeadKanbanBoard = () => {
                         </span>
                       )}
                     </div>
+
+                    {/* Follow-up Preview if present */}
+                    {lead.followUps && lead.followUps.length > 0 && (
+                      <div className="my-2 px-2.5 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200/70 text-[11px] text-amber-900 space-y-0.5">
+                        <div className="flex items-center justify-between font-semibold">
+                          <span>Follow-up ({lead.followUps[0].type})</span>
+                          <span className="text-[10px] text-amber-700">
+                            {new Date(lead.followUps[0].scheduledFor).toLocaleDateString()}
+                          </span>
+                        </div>
+                        {lead.followUps[0].notes && (
+                          <p className="text-[11px] text-amber-800 line-clamp-2">
+                            {lead.followUps[0].notes}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     
                     <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
                       <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2 py-1 rounded">

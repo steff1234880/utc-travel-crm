@@ -1,6 +1,50 @@
 import prisma from '../utils/prisma';
 import { Prisma } from '@prisma/client';
 
+export const DEFAULT_PIPELINE_STAGES = [
+  { name: 'New', orderIndex: 0, color: '#3B82F6', isDefault: true },
+  { name: 'Not Connected', orderIndex: 1, color: '#64748B', isDefault: false },
+  { name: 'Contacted', orderIndex: 2, color: '#EAB308', isDefault: false },
+  { name: 'Qualified', orderIndex: 3, color: '#F97316', isDefault: false },
+  { name: 'Proposal Sent', orderIndex: 4, color: '#A855F7', isDefault: false },
+  { name: 'Negotiation', orderIndex: 5, color: '#14B8A6', isDefault: false },
+  { name: 'Won', orderIndex: 6, color: '#22C55E', isDefault: false },
+  { name: 'Lost', orderIndex: 7, color: '#EF4444', isDefault: false },
+];
+
+/**
+ * Ensures all required default pipeline stages (including "Not Connected") exist in the database
+ * and maintains consistent orderIndex values without losing or resetting any existing stage IDs or leads.
+ */
+export async function ensurePipelineStages(tx?: Prisma.TransactionClient): Promise<void> {
+  const db = tx || prisma;
+
+  const existingStages = await db.salesPipelineStage.findMany({
+    orderBy: { orderIndex: 'asc' }
+  });
+
+  const existingMap = new Map(existingStages.map(s => [s.name.toLowerCase().trim(), s]));
+
+  for (const stageDef of DEFAULT_PIPELINE_STAGES) {
+    const existing = existingMap.get(stageDef.name.toLowerCase());
+    if (!existing) {
+      await db.salesPipelineStage.create({
+        data: {
+          name: stageDef.name,
+          orderIndex: stageDef.orderIndex,
+          color: stageDef.color,
+          isDefault: stageDef.isDefault
+        }
+      });
+    } else if (existing.orderIndex !== stageDef.orderIndex) {
+      await db.salesPipelineStage.update({
+        where: { id: existing.id },
+        data: { orderIndex: stageDef.orderIndex }
+      });
+    }
+  }
+}
+
 /**
  * Resolves a valid pipeline stage ID.
  * If stageIdOrName is provided:
@@ -26,12 +70,23 @@ export async function resolveDefaultPipelineStageId(
       if (byId) return byId.id;
 
       // 2. Check by name (case-insensitive search)
-      const byName = await db.salesPipelineStage.findFirst({
+      let byName = await db.salesPipelineStage.findFirst({
         where: {
           name: { equals: trimmed, mode: 'insensitive' }
         }
       });
       if (byName) return byName.id;
+
+      // If requested stage is a known default stage (such as 'Not Connected') that hasn't been seeded yet, ensure stages
+      if (DEFAULT_PIPELINE_STAGES.some(s => s.name.toLowerCase() === trimmed.toLowerCase())) {
+        await ensurePipelineStages(db);
+        byName = await db.salesPipelineStage.findFirst({
+          where: {
+            name: { equals: trimmed, mode: 'insensitive' }
+          }
+        });
+        if (byName) return byName.id;
+      }
     }
   }
 

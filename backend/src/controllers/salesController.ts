@@ -2,19 +2,27 @@ import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma';
 import { getLeadAccessContext } from './leadController';
-import { repairOrphanedSalesLeads, resolveDefaultPipelineStageId } from '../services/pipelineStageService';
+import { ensurePipelineStages, repairOrphanedSalesLeads, resolveDefaultPipelineStageId } from '../services/pipelineStageService';
 
 export const getSalesDashboardMetrics = async (req: Request, res: Response) => {
   try {
+    const access = await getLeadAccessContext(req);
+
     // Base filter for active, valid business leads:
     // Excludes soft-deleted/archived leads and leads tied to deleted/inactive employees
-    const validLeadWhere: Prisma.SalesLeadWhereInput = {
-      status: { notIn: ['ARCHIVED', 'DELETED'] },
-      OR: [
-        { assignedToId: null },
-        { assignedTo: { status: 'ACTIVE' } }
-      ]
-    };
+    // For Sales Executives, scope metrics to their own assigned leads
+    const validLeadWhere: Prisma.SalesLeadWhereInput = access.isSalesExecutive
+      ? {
+          status: { notIn: ['ARCHIVED', 'DELETED'] },
+          assignedToId: access.employeeId || '__NO_ASSIGNED_LEADS__'
+        }
+      : {
+          status: { notIn: ['ARCHIVED', 'DELETED'] },
+          OR: [
+            { assignedToId: null },
+            { assignedTo: { status: 'ACTIVE' } }
+          ]
+        };
 
     const totalLeads = await prisma.salesLead.count({ where: validLeadWhere });
     const newLeads = await prisma.salesLead.count({
@@ -25,14 +33,28 @@ export const getSalesDashboardMetrics = async (req: Request, res: Response) => {
     });
     const wonLeads = await prisma.salesLead.count({
       where: {
-        ...validLeadWhere,
-        pipelineStage: { name: 'Won' }
+        AND: [
+          validLeadWhere,
+          {
+            OR: [
+              { status: 'WON' },
+              { pipelineStage: { name: { in: ['Won', 'WON'] } } }
+            ]
+          }
+        ]
       }
     });
     const lostLeads = await prisma.salesLead.count({
       where: {
-        ...validLeadWhere,
-        pipelineStage: { name: 'Lost' }
+        AND: [
+          validLeadWhere,
+          {
+            OR: [
+              { status: { in: ['LOST', 'CLOSED'] } },
+              { pipelineStage: { name: { in: ['Lost', 'LOST', 'Closed', 'CLOSED'] } } }
+            ]
+          }
+        ]
       }
     });
     
@@ -50,7 +72,20 @@ export const getSalesDashboardMetrics = async (req: Request, res: Response) => {
       }
     });
 
-    const activeLeads = Math.max(0, totalLeads - wonLeads - lostLeads);
+    const activeLeads = await prisma.salesLead.count({
+      where: {
+        AND: [
+          validLeadWhere,
+          { status: { notIn: ['WON', 'LOST', 'CLOSED', 'ARCHIVED', 'DELETED'] } },
+          {
+            OR: [
+              { pipelineStageId: null },
+              { pipelineStage: { name: { notIn: ['Won', 'Lost', 'Closed', 'WON', 'LOST', 'CLOSED'] } } }
+            ]
+          }
+        ]
+      }
+    });
 
     // Fetch recent Sales Activities (only on active non-deleted leads with active employees)
     const salesActivities = await prisma.salesActivity.findMany({
@@ -159,7 +194,10 @@ export const getSalesPipeline = async (req: Request, res: Response) => {
     const access = await getLeadAccessContext(req);
     const requestedScope = String(req.query.scope || '').trim().toLowerCase();
 
-    // Auto-repair any orphaned leads (missing or invalid stage) so they never silently vanish
+    // Ensure all required default stages (including "Not Connected") exist and auto-repair orphaned leads
+    await ensurePipelineStages().catch(err => {
+      console.error('[Sales Pipeline] Ensure stages warning:', err);
+    });
     await repairOrphanedSalesLeads().catch(err => {
       console.error('[Sales Pipeline] Auto-repair warning:', err);
     });
@@ -193,12 +231,46 @@ export const getSalesPipeline = async (req: Request, res: Response) => {
       include: {
         leads: {
           where: leadFilter,
-          include: { customer: true, assignedTo: true },
+          include: {
+            customer: true,
+            assignedTo: true,
+            followUps: {
+              include: { employee: true },
+              orderBy: { scheduledFor: 'desc' }
+            },
+            enquiry: {
+              select: {
+                id: true,
+                followUps: {
+                  include: { employee: true },
+                  orderBy: { scheduledFor: 'desc' }
+                }
+              }
+            }
+          },
           orderBy: { updatedAt: 'desc' }
         }
       }
     });
-    res.json({ success: true, data: stages });
+
+    // Ensure any follow-ups attached to the linked enquiry also appear on the pipeline lead card (deduplicated by ID)
+    const enrichedStages = stages.map((stage: any) => ({
+      ...stage,
+      leads: (stage.leads || []).map((lead: any) => {
+        const fuMap = new Map<string, any>();
+        (lead.followUps || []).forEach((f: any) => fuMap.set(f.id, f));
+        (lead.enquiry?.followUps || []).forEach((f: any) => fuMap.set(f.id, f));
+        const mergedFollowUps = Array.from(fuMap.values()).sort(
+          (a, b) => new Date(b.scheduledFor).getTime() - new Date(a.scheduledFor).getTime()
+        );
+        return {
+          ...lead,
+          followUps: mergedFollowUps
+        };
+      })
+    }));
+
+    res.json({ success: true, data: enrichedStages });
   } catch (error) {
     res.status(500).json({ success: false, error: 'Failed to fetch pipeline' });
   }

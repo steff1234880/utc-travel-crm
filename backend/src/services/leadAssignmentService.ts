@@ -147,7 +147,10 @@ export async function getTeamWorkload(tx?: Prisma.TransactionClient): Promise<Ex
         }
       }),
       db.salesLead.count({
-        where: { assignedToId: exec.id }
+        where: {
+          assignedToId: exec.id,
+          status: { notIn: ['ARCHIVED', 'DELETED'] }
+        }
       }),
       db.leadAssignmentHistory.findFirst({
         where: { assignedToId: exec.id },
@@ -181,13 +184,16 @@ export async function getTeamWorkload(tx?: Prisma.TransactionClient): Promise<Ex
  * 6. Preserve existing manual lead assignments without overwriting them.
  * 7. Concurrency-safe: Runs in a Prisma transaction locking/updating SystemSettings sequentially.
  */
-export async function assignLeadAutomatically(leadId: string): Promise<{
+export async function assignLeadAutomatically(
+  leadId: string,
+  existingTx?: Prisma.TransactionClient
+): Promise<{
   assigned: boolean;
   assignedTo?: EligibleExecutive | null;
   reason: string;
   lead: any;
 }> {
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     // 0. Lock the lead row so manual and automatic assignment serialize
     await tx.$executeRaw`SELECT id FROM "SalesLead" WHERE id = ${leadId} FOR UPDATE`;
 
@@ -394,7 +400,12 @@ export async function assignLeadAutomatically(leadId: string): Promise<{
       reason: assignmentReason,
       lead: updatedLead
     };
-  }, {
+  };
+
+  if (existingTx) {
+    return run(existingTx);
+  }
+  return prisma.$transaction(run, {
     maxWait: 10000,
     timeout: 25000
   });
@@ -605,7 +616,11 @@ export async function getAssignmentOverview() {
     }),
     prisma.salesLead.findMany({
       where: {
-        status: { notIn: ['ARCHIVED', 'DELETED'] }
+        status: { notIn: ['ARCHIVED', 'DELETED'] },
+        OR: [
+          { assignedToId: null },
+          { assignedTo: { status: 'ACTIVE' } }
+        ]
       },
       orderBy: { createdAt: 'desc' },
       select: {

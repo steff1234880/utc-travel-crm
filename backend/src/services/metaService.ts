@@ -203,6 +203,66 @@ export async function disconnectMetaAccount(platform: string, accountId?: string
 }
 
 /**
+ * Check whether a confirmed unique eventId has already been processed (without recording it yet)
+ */
+export async function isEventAlreadyProcessed(eventId?: string | null): Promise<boolean> {
+  if (!eventId) return false;
+
+  try {
+    const existing = await prisma.metaProcessedEvent.findUnique({
+      where: { eventId }
+    });
+    if (existing) {
+      return true;
+    }
+    return inMemoryProcessedEvents.has(eventId);
+  } catch (err: any) {
+    console.error(JSON.stringify({
+      event: 'META_PROCESSED_EVENT_CHECK_ERROR',
+      timestamp: new Date().toISOString(),
+      eventId,
+      errorCode: err?.code || 'UNKNOWN',
+      errorMessage: err?.message || String(err),
+    }));
+    return inMemoryProcessedEvents.has(eventId);
+  }
+}
+
+/**
+ * Record a confirmed unique eventId as processed AFTER the business operation succeeds
+ */
+export async function recordProcessedEvent(eventId?: string | null, eventType: string = 'MESSAGE', summary?: string): Promise<boolean> {
+  if (!eventId) return true;
+
+  try {
+    await prisma.metaProcessedEvent.create({
+      data: {
+        eventId,
+        eventType,
+        payloadSummary: summary || null,
+      }
+    });
+    inMemoryProcessedEvents.add(eventId);
+    return true;
+  } catch (err: any) {
+    if (err?.code === 'P2002') {
+      inMemoryProcessedEvents.add(eventId);
+      return false; // Already recorded concurrently
+    }
+    console.error(JSON.stringify({
+      event: 'META_PROCESSED_EVENT_RECORD_ERROR',
+      timestamp: new Date().toISOString(),
+      eventId,
+      eventType,
+      errorCode: err?.code || 'UNKNOWN',
+      errorMessage: err?.message || String(err),
+    }));
+    inMemoryProcessedEvents.add(eventId);
+    return true;
+  }
+}
+
+/**
  * Mark event as processed to prevent duplicate processing
  */
 export async function checkAndRecordProcessedEvent(eventId: string, eventType: string, summary?: string): Promise<boolean> {
@@ -223,7 +283,19 @@ export async function checkAndRecordProcessedEvent(eventId: string, eventType: s
       }
     });
     return true;
-  } catch (err) {
+  } catch (err: any) {
+    // Handle concurrent unique constraint collision (P2002) as already processed
+    if (err?.code === 'P2002') {
+      return false;
+    }
+    console.error(JSON.stringify({
+      event: 'META_PROCESSED_EVENT_DB_ERROR',
+      timestamp: new Date().toISOString(),
+      eventId,
+      eventType,
+      errorCode: err?.code || 'UNKNOWN',
+      errorMessage: err?.message || String(err),
+    }));
     if (inMemoryProcessedEvents.has(eventId)) {
       return false;
     }

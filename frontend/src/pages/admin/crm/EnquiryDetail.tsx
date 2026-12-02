@@ -86,6 +86,9 @@ export default function EnquiryDetail() {
     hasPermission('enquiries:manage') ||
     hasPermission('sales_crm:manage');
 
+  const canDeleteEnquiry =
+    hasRole(['CEO / Super Admin', 'SUPER_ADMIN', 'CEO', 'Admin', 'ADMIN', 'Sales Manager', 'SALES_MANAGER']);
+
   // Delete modal states
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -422,12 +425,14 @@ export default function EnquiryDetail() {
               <MessageCircle className="w-4 h-4 mr-2" /> WhatsApp Client
             </a>
           )}
-          <button
-            onClick={() => { setIsDeleteModalOpen(true); setDeleteError(null); }}
-            className="bg-white border border-red-200 text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg font-medium text-sm flex items-center shadow-sm transition-colors"
-          >
-            <Trash2 className="w-4 h-4 mr-2" /> Delete Enquiry
-          </button>
+          {canDeleteEnquiry && (
+            <button
+              onClick={() => { setIsDeleteModalOpen(true); setDeleteError(null); }}
+              className="bg-white border border-red-200 text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg font-medium text-sm flex items-center shadow-sm transition-colors"
+            >
+              <Trash2 className="w-4 h-4 mr-2" /> Delete Enquiry
+            </button>
+          )}
         </div>
       </div>
 

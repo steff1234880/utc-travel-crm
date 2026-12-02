@@ -326,7 +326,12 @@ const LeadDetails = () => {
 
           <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm mt-6">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
-              <h2 className="text-lg font-bold text-gray-900">Scheduled Follow-ups</h2>
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">Follow-up Details & History</h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Scheduled calls, sales pipeline follow-up notes, and customer interaction history
+                </p>
+              </div>
               <button 
                 onClick={() => {
                   setEditingFollowUp(null);
@@ -341,33 +346,63 @@ const LeadDetails = () => {
               {!lead.followUps || lead.followUps.length === 0 ? (
                 <p className="text-gray-500 text-sm">No follow-ups scheduled yet.</p>
               ) : (
-                lead.followUps.map((followUp: any) => (
-                  <div key={followUp.id} className="flex items-center justify-between border-b border-gray-50 pb-4 last:border-0">
-                    <div className="flex gap-4">
-                      <div className="w-8 h-8 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center font-bold text-xs flex-shrink-0">
-                        F
+                lead.followUps.map((followUp: any) => {
+                  const statusColor =
+                    followUp.status === 'COMPLETED'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : followUp.status === 'CANCELLED'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200';
+                  return (
+                    <div key={followUp.id} className="flex items-start justify-between border border-gray-100 bg-slate-50/50 rounded-xl p-4">
+                      <div className="flex gap-3.5">
+                        <div className="w-9 h-9 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center font-bold text-xs flex-shrink-0 mt-0.5">
+                          {(followUp.type || 'F')[0].toUpperCase()}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-gray-900">
+                              {followUp.type}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusColor}`}>
+                              {followUp.status}
+                            </span>
+                          </div>
+                          {followUp.notes ? (
+                            <p className="text-sm text-gray-700 whitespace-pre-wrap bg-white px-3 py-2 rounded-lg border border-gray-100 mt-1">
+                              {followUp.notes}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-gray-400 italic">No notes provided</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 pt-1">
+                            <span>
+                              <strong className="text-gray-600">Scheduled:</strong> {new Date(followUp.scheduledFor).toLocaleString()}
+                            </span>
+                            {followUp.employee && (
+                              <span>
+                                • <strong className="text-gray-600">Assigned to:</strong> {followUp.employee.firstName} {followUp.employee.lastName || ''}
+                              </span>
+                            )}
+                            {followUp.createdAt && (
+                              <span className="text-gray-400">
+                                • Logged: {new Date(followUp.createdAt).toLocaleDateString()}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">
-                          {followUp.type} - {followUp.status}
-                        </p>
-                        {followUp.notes && <p className="text-sm text-gray-500 mt-1">{followUp.notes}</p>}
-                        <p className="text-xs text-gray-400 mt-1">
-                          Scheduled for: {new Date(followUp.scheduledFor).toLocaleString()}
-                          {followUp.employee && ` | Assigned to: ${followUp.employee.firstName} ${followUp.employee.lastName || ''}`}
-                        </p>
+                      <div className="flex gap-2 shrink-0 ml-2">
+                        <button onClick={() => handleEditFollowUp(followUp)} className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="Edit Follow-up">
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => handleDeleteFollowUp(followUp.id)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete Follow-up">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex gap-2">
-                      <button onClick={() => handleEditFollowUp(followUp)} className="text-gray-400 hover:text-blue-600">
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button onClick={() => handleDeleteFollowUp(followUp.id)} className="text-gray-400 hover:text-red-600">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

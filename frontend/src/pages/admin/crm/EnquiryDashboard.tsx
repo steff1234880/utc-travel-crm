@@ -129,6 +129,9 @@ export default function EnquiryDashboard() {
     hasPermission('enquiries:manage') ||
     hasPermission('sales_crm:manage');
 
+  const canDeleteEnquiries =
+    hasRole(['CEO / Super Admin', 'SUPER_ADMIN', 'CEO', 'Admin', 'ADMIN', 'Sales Manager', 'SALES_MANAGER']);
+
   const { data: stats } = useQuery<StatsData>({
     queryKey: ['enquiry-stats'],
     queryFn: async () => {
@@ -621,7 +624,7 @@ export default function EnquiryDashboard() {
                           <Link to={`/admin/enquiries/${enq.id}`} className="text-blue-600 hover:text-blue-800 text-sm font-medium px-2 py-1">
                             Details →
                           </Link>
-                          {canManageAssignments && (
+                          {canDeleteEnquiries && (
                             <button
                               onClick={() => { setDeleteTarget(enq); setDeleteError(null); }}
                               className="text-red-600 hover:text-red-800 text-sm font-medium px-2 py-1 rounded hover:bg-red-50 transition-colors flex items-center gap-1"

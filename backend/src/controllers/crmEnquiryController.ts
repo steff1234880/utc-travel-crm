@@ -350,7 +350,7 @@ async function getEnquiryAccessContext(req: Request): Promise<EnquiryAccessConte
     (roleName.includes('SALES EXECUTIVE') || roleName === 'SALES_EXECUTIVE');
 
   let employeeId: string | undefined;
-  if (isSalesExecutive) {
+  if (isSalesExecutive && req.user.userId) {
     const emp = await prisma.employee.findUnique({
       where: { userId: req.user.userId },
       select: { id: true }
@@ -409,9 +409,30 @@ async function verifyEnquiryOwnership(enquiryId: string, req: Request): Promise<
     return { allowed: false, errorStatus: 404, errorMessage: 'Enquiry not found.' };
   }
 
+  // Merge follow-ups attached directly to the enquiry OR to its linked salesLead (deduplicated by ID)
+  let mergedFollowUps = enquiry.followUps || [];
+  if (enquiry.salesLead?.id) {
+    const allRelatedFollowUps = await prisma.followUp.findMany({
+      where: {
+        OR: [
+          { enquiryId: enquiry.id },
+          { salesLeadId: enquiry.salesLead.id }
+        ]
+      },
+      include: {
+        employee: { select: { id: true, firstName: true, lastName: true } }
+      },
+      orderBy: { scheduledFor: 'asc' }
+    });
+    const fuMap = new Map<string, any>();
+    allRelatedFollowUps.forEach(fu => fuMap.set(fu.id, fu));
+    mergedFollowUps = Array.from(fuMap.values());
+  }
+
   // Map metaMessages to messages for frontend compatibility
   const enrichedEnquiry = {
     ...enquiry,
+    followUps: mergedFollowUps,
     messages: (enquiry as any).metaMessages || [],
   };
 
@@ -553,7 +574,12 @@ export async function listEnquiries(req: Request, res: Response): Promise<void> 
               id: true,
               assignedToId: true,
               assignmentType: true,
-              assignedTo: { select: { id: true, firstName: true, lastName: true } }
+              assignedTo: { select: { id: true, firstName: true, lastName: true } },
+              followUps: {
+                where: { status: 'PENDING' },
+                orderBy: { scheduledFor: 'asc' },
+                take: 1,
+              }
             }
           },
           followUps: {
@@ -773,6 +799,8 @@ export async function scheduleFollowUp(req: Request, res: Response): Promise<voi
     const followUp = await prisma.followUp.create({
       data: {
         enquiryId: id,
+        salesLeadId: check.enquiry?.salesLead?.id || null,
+        customerId: check.enquiry?.customerId || null,
         type: data.type,
         notes: data.notes ?? null,
         scheduledFor: new Date(data.scheduledFor),

@@ -1,4 +1,5 @@
 import prisma from './prisma';
+import { ensurePipelineStages } from '../services/pipelineStageService';
 
 export const MODULES = [
   'Website Management',
@@ -207,6 +208,13 @@ export const seedRbac = async () => {
       }
     } catch (secErr: any) {
       console.warn('⚠️ Could not verify default SecuritySettings:', secErr?.message);
+    }
+
+    // 5. Ensure default Sales Pipeline stages (including "Not Connected") exist
+    try {
+      await ensurePipelineStages();
+    } catch (stageErr: any) {
+      console.warn('⚠️ Could not verify default SalesPipelineStage records:', stageErr?.message);
     }
 
     console.log('✅ RBAC System Permissions and Roles initialized successfully.');
