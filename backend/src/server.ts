@@ -6,6 +6,7 @@ validateProductionEnvironment();
 
 import express from 'express';
 import { startUpgrowWebhookRecovery } from './controllers/upgrowWhatsAppController';
+import { startMetaLeadAdsRecovery } from './services/metaLeadAdsService';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
 import blogRoutes from './routes/blogRoutes';
@@ -131,6 +132,9 @@ const server = app.listen(PORT, HOST, () => {
 
   // Recover WhatsApp webhook rows that were saved but not processed (e.g. restart after HTTP 200)
   startUpgrowWebhookRecovery();
+
+  // Recover Meta Lead Ads (Facebook/Instagram) events that were saved but not processed
+  startMetaLeadAdsRecovery();
 });
 
 // Graceful shutdown handling for container environments (Render/Docker)

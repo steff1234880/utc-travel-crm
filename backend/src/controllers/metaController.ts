@@ -23,6 +23,7 @@ import {
 } from '../services/metaService';
 import { verifyMetaSignature, maskToken, decryptToken, encryptToken } from '../utils/metaCrypto';
 import { sendUpgrowWhatsAppMessage, getUpgrowApiKey } from '../services/upgrowWhatsAppService';
+import { enqueueMetaLeadgenEvent, processMetaLeadRecord } from '../services/metaLeadAdsService';
 
 function generateRef() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -642,52 +643,54 @@ export async function verifyWebhookController(req: Request, res: Response): Prom
  * 6. POST /api/meta/webhook - Receive and process Meta Webhook Events
  */
 export async function handleWebhookEventController(req: Request, res: Response): Promise<void> {
+  const body = req.body;
+  const config = await getMetaConfig();
+
+  // Signature verification BEFORE any DB persistence when in live mode and appSecret exists
+  if (config.isLive && config.appSecret) {
+    const signature = req.headers['x-hub-signature-256'] as string;
+    const secret = decryptToken(config.appSecret);
+    const rawPayload = (req as any).rawBody ? (req as any).rawBody.toString('utf8') : JSON.stringify(body);
+    const isValid = verifyMetaSignature(rawPayload, signature, secret);
+    if (!isValid) {
+      console.warn('Rejected webhook event: Invalid HMAC signature');
+      await updateMetaConfig({ webhookLastError: 'HMAC signature mismatch' });
+      res.status(401).send('INVALID_SIGNATURE');
+      return;
+    }
+  }
+
+  // Durably enqueue any Meta leadgen events BEFORE returning HTTP 200 so no lead is lost on crash/restart
+  const queuedLeadRecordIds: string[] = [];
+  try {
+    if (body?.object === 'page' && Array.isArray(body.entry)) {
+      for (const entry of body.entry) {
+        for (const change of entry.changes || []) {
+          if (change.field === 'leadgen' && change.value?.leadgen_id) {
+            const { recordId } = await enqueueMetaLeadgenEvent(change.value);
+            queuedLeadRecordIds.push(recordId);
+          }
+        }
+      }
+    }
+  } catch (enqueueErr: any) {
+    console.error('[Meta Webhook] Failed to durably enqueue leadgen event:', enqueueErr?.message || enqueueErr);
+    res.status(500).send('LEADGEN_PERSIST_FAILED');
+    return;
+  }
+
   // Acknowledge immediately to avoid Meta retrying
   res.status(200).send('EVENT_RECEIVED');
 
   try {
-    const config = await getMetaConfig();
-    const body = req.body;
-
-    // Signature verification when in live mode and appSecret exists
-    if (config.isLive && config.appSecret) {
-      const signature = req.headers['x-hub-signature-256'] as string;
-      const secret = decryptToken(config.appSecret);
-      // Prefer raw body buffer captured by body parser for accurate HMAC-SHA256 verification
-      const rawPayload = (req as any).rawBody ? (req as any).rawBody.toString('utf8') : JSON.stringify(body);
-      const isValid = verifyMetaSignature(rawPayload, signature, secret);
-      if (!isValid) {
-        console.warn('Rejected webhook event: Invalid HMAC signature');
-        await updateMetaConfig({ webhookLastError: 'HMAC signature mismatch' });
-        return;
-      }
+    // Process any durably enqueued Facebook/Instagram Lead Ads asynchronously
+    for (const recordId of queuedLeadRecordIds) {
+      await processMetaLeadRecord(recordId);
     }
 
     if (body.object === 'page') {
-      // Facebook Page events (Lead Ads or Messenger)
+      // Facebook Page events (Messenger; Lead Ads already enqueued and processed above)
       for (const entry of body.entry || []) {
-        // A. Leadgen Events
-        for (const change of entry.changes || []) {
-          if (change.field === 'leadgen') {
-            const leadgenId = change.value?.leadgen_id;
-            const formId = change.value?.form_id;
-            const pageId = change.value?.page_id;
-
-            // Deduplication check
-            const isNew = await checkAndRecordProcessedEvent(leadgenId, 'LEADGEN', `FB Lead ${leadgenId}`);
-            if (!isNew) {
-              console.log(`Leadgen event ${leadgenId} already processed. Skipping duplicate.`);
-              continue;
-            }
-
-            await processMetaLead({
-              leadgenId,
-              formId,
-              pageId,
-              source: 'Facebook Lead Ad',
-            });
-          }
-        }
 
         // B. Messenger Events
         for (const messaging of entry.messaging || []) {
