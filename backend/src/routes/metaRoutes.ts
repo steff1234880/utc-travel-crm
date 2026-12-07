@@ -12,6 +12,7 @@ import {
   testWhatsAppConnectionController,
   getWhatsAppTemplatesController,
   getConversationsController,
+  getMetaMessageMediaController,
   trackCapiEventController,
   getMetaAnalyticsController,
   simulateMetaLeadController,
@@ -45,6 +46,7 @@ router.post('/disconnect', authenticate, requireModuleAccess('System Settings'),
 // 4. WhatsApp & Omni Messaging (Enquiries / Sales CRM)
 // ==========================================
 router.get('/conversations', authenticate, getConversationsController);
+router.get('/messages/:messageId/media', authenticate, getMetaMessageMediaController);
 router.get('/whatsapp/templates', authenticate, getWhatsAppTemplatesController);
 router.post('/whatsapp/send', authenticate, sendWhatsAppMessageController);
 router.post('/whatsapp/test-connection', authenticate, requireModuleAccess('System Settings'), testWhatsAppConnectionController);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../../services/api';
@@ -67,6 +67,52 @@ interface EnquiryDetailData {
     templateName?: string;
     createdAt: string;
   }>;
+}
+
+function VoiceMessagePlayer({ messageId }: { messageId: string }) {
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAudio = async () => {
+    if (audioUrl || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.get(`/meta/messages/${messageId}/media`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      setAudioUrl(url);
+    } catch (err: any) {
+      setError('Audio unavailable or expired');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+    };
+  }, [audioUrl]);
+
+  if (error) {
+    return <p className="text-[11px] italic opacity-75 mt-1">{error}</p>;
+  }
+  if (audioUrl) {
+    return (
+      <audio controls autoPlay preload="metadata" src={audioUrl} className="w-full max-w-[260px] h-8 mt-1.5" />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={loadAudio}
+      disabled={loading}
+      className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium transition-colors"
+    >
+      {loading ? 'Loading audio...' : '▶ Play Voice Note'}
+    </button>
+  );
 }
 
 export default function EnquiryDetail() {
@@ -569,6 +615,9 @@ export default function EnquiryDetail() {
                           <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                         </div>
                         <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                        {(msg.type === 'AUDIO' || msg.type === 'VOICE' || msg.content?.includes('[Audio Message]') || msg.content?.includes('Voice Note')) && (
+                          <VoiceMessagePlayer messageId={msg.id} />
+                        )}
                         <div className="flex items-center justify-end gap-1 mt-1 opacity-70 text-[9px] uppercase font-mono">
                           <span>{msg.status}</span>
                         </div>

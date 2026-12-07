@@ -1326,6 +1326,93 @@ export async function getConversationsController(req: Request, res: Response): P
 }
 
 /**
+ * 8.1 GET /api/meta/messages/:messageId/media - Stream WhatsApp audio/media securely for authenticated CRM users
+ */
+export async function getMetaMessageMediaController(req: Request, res: Response): Promise<void> {
+  try {
+    const messageId = String(req.params.messageId || '').trim();
+    if (!messageId) {
+      res.status(400).json({ success: false, message: 'Message ID is required' });
+      return;
+    }
+
+    const msg = await prisma.metaMessage.findUnique({ where: { id: messageId } });
+    if (!msg) {
+      res.status(404).json({ success: false, message: 'Message not found' });
+      return;
+    }
+
+    const raw: any = msg.rawPayload || {};
+    const metaMsg = raw.entry?.[0]?.changes?.[0]?.value?.messages?.[0] || {};
+    const arrayMsg = Array.isArray(raw.messages) ? raw.messages[0] || {} : {};
+    const objMsg = raw.message && typeof raw.message === 'object' ? raw.message : {};
+    const dataObj = raw.data && typeof raw.data === 'object' ? raw.data : {};
+
+    const audioNode =
+      metaMsg.audio || metaMsg.voice ||
+      arrayMsg.audio || arrayMsg.voice ||
+      objMsg.audio || objMsg.voice ||
+      dataObj.audio || dataObj.voice ||
+      raw.audio || raw.voice || {};
+
+    const directUrl: string =
+      audioNode.url || audioNode.link ||
+      raw.media_url || raw.mediaUrl || raw.url || '';
+
+    const mediaId: string =
+      audioNode.id || raw.media_id || raw.mediaId || '';
+
+    const mimeType: string =
+      audioNode.mime_type || audioNode.mimeType || raw.mime_type || 'audio/ogg';
+
+    let downloadUrl = directUrl;
+    const headers: Record<string, string> = {};
+
+    if (!downloadUrl && mediaId) {
+      const accounts = await listMetaAccounts();
+      const waAccount = accounts.find((a) => a.platform === 'WHATSAPP' && a.accessToken);
+      if (!waAccount?.accessToken) {
+        res.status(404).json({ success: false, message: 'WhatsApp Cloud API credentials not configured to retrieve media' });
+        return;
+      }
+      const token = decryptToken(waAccount.accessToken);
+      const metaInfo = await fetchJson(`${GRAPH_API_BASE}/${encodeURIComponent(mediaId)}?access_token=${encodeURIComponent(token)}`);
+      if (!metaInfo?.url) {
+        res.status(410).json({ success: false, message: 'WhatsApp media has expired or is no longer available' });
+        return;
+      }
+      downloadUrl = metaInfo.url;
+      headers['Authorization'] = `Bearer ${token}`;
+    } else if (downloadUrl && getUpgrowApiKey()) {
+      headers['Authorization'] = `Bearer ${getUpgrowApiKey()}`;
+    }
+
+    if (!downloadUrl) {
+      res.status(404).json({ success: false, message: 'No media URL or media ID found for this message' });
+      return;
+    }
+
+    const mediaRes = await fetch(downloadUrl, { headers });
+    if (!mediaRes.ok) {
+      res.status(mediaRes.status === 404 || mediaRes.status === 410 ? 410 : 502).json({
+        success: false,
+        message: 'Failed to download WhatsApp media (may have expired)',
+      });
+      return;
+    }
+
+    const contentType = mediaRes.headers.get('content-type') || mimeType;
+    const arrayBuffer = await mediaRes.arrayBuffer();
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.status(200).send(Buffer.from(arrayBuffer));
+  } catch (error: any) {
+    console.error('getMetaMessageMediaController error:', error?.message || error);
+    res.status(502).json({ success: false, message: 'Unable to retrieve WhatsApp audio media' });
+  }
+}
+
+/**
  * 9. POST /api/meta/capi/event - Receive browser pixel event and forward to Conversions API
  */
 export async function trackCapiEventController(req: Request, res: Response): Promise<void> {
