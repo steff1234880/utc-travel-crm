@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../../services/api';
 import {
@@ -93,6 +93,50 @@ export default function MetaIntegrationTab() {
   const [isEmbeddedSigningUp, setIsEmbeddedSigningUp] = useState(false);
   const [isConnectingInstagram, setIsConnectingInstagram] = useState(false);
   const [isConnectingFacebook, setIsConnectingFacebook] = useState(false);
+  const oauthCallbackHandledRef = useRef(false);
+
+  // Handle Facebook OAuth redirect callback (?code=...&state=...)
+  useEffect(() => {
+    if (oauthCallbackHandledRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (!code || !state) return;
+
+    oauthCallbackHandledRef.current = true;
+    setIsConnectingFacebook(true);
+
+    const redirectUri = `${window.location.origin}/admin/settings?tab=meta`;
+    api
+      .post('/meta/oauth/callback', {
+        code,
+        state,
+        platform: 'FACEBOOK',
+        redirectUri,
+      })
+      .then((res) => {
+        // Clean OAuth parameters from URL without reloading
+        window.history.replaceState({}, '', '/admin/settings?tab=meta');
+        queryClient.invalidateQueries({ queryKey: ['meta-config'] });
+        setNotification({
+          type: 'success',
+          message: res.data?.message || 'Facebook Page connected successfully!',
+        });
+        if (window.opener && !window.opener.closed) {
+          window.close();
+        }
+      })
+      .catch((err: any) => {
+        window.history.replaceState({}, '', '/admin/settings?tab=meta');
+        setNotification({
+          type: 'error',
+          message: err?.response?.data?.message || 'Failed to complete Facebook OAuth connection.',
+        });
+      })
+      .finally(() => {
+        setIsConnectingFacebook(false);
+      });
+  }, [queryClient]);
 
   // Real Meta OAuth flow for Facebook Page (Lead Ads & Messenger)
   const launchFacebookOAuth = async () => {
