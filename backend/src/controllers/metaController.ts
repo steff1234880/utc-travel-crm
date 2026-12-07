@@ -1380,15 +1380,24 @@ export async function getMetaMessageMediaController(req: Request, res: Response)
     const objMsg = raw.message && typeof raw.message === 'object' ? raw.message : {};
     const dataObj = raw.data && typeof raw.data === 'object' ? raw.data : {};
 
+    const mediaArrayNode =
+      (Array.isArray(objMsg.media) && objMsg.media[0]) ||
+      (Array.isArray(arrayMsg.media) && arrayMsg.media[0]) ||
+      (Array.isArray(dataObj.media) && dataObj.media[0]) ||
+      (Array.isArray(raw.media) && raw.media[0]) ||
+      {};
+
     const audioNode =
       metaMsg.audio || metaMsg.voice ||
       arrayMsg.audio || arrayMsg.voice ||
       objMsg.audio || objMsg.voice ||
       dataObj.audio || dataObj.voice ||
-      raw.audio || raw.voice || {};
+      raw.audio || raw.voice ||
+      mediaArrayNode;
 
     const directUrl: string =
       audioNode.url || audioNode.link ||
+      mediaArrayNode.url || mediaArrayNode.link ||
       raw.media_url || raw.mediaUrl || raw.url || '';
 
     const mediaId: string =
