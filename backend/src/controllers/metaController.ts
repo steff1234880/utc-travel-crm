@@ -283,7 +283,39 @@ export async function handleOAuthCallbackController(req: Request, res: Response)
           try {
             const pagesUrl = `${GRAPH_API_BASE}/me/accounts?fields=id,name,access_token,category,tasks&access_token=${encodeURIComponent(liveAccessToken)}`;
             const pagesRes = await fetchJson(pagesUrl);
-            const pages = pagesRes.data || [];
+            let pages = pagesRes.data || [];
+
+            // Fallback for Facebook Login for Business / granular Page selection where /me/accounts returns []
+            if (pages.length === 0) {
+              try {
+                const debugUrl = `${GRAPH_API_BASE}/debug_token?input_token=${encodeURIComponent(liveAccessToken)}&access_token=${encodeURIComponent(appId)}|${encodeURIComponent(appSecret)}`;
+                const debugRes = await fetchJson(debugUrl);
+                const granularScopes = debugRes?.data?.granular_scopes || [];
+                const targetPageIds = Array.from(new Set<string>(
+                  granularScopes
+                    .filter((s: any) => ['pages_show_list', 'pages_manage_metadata', 'leads_retrieval', 'pages_read_engagement'].includes(s?.scope))
+                    .flatMap((s: any) => Array.isArray(s?.target_ids) ? s.target_ids : [])
+                    .map((id: any) => String(id).trim())
+                    .filter(Boolean)
+                ));
+
+                console.log('[Meta OAuth] /me/accounts returned 0 pages; debug_token scopes:', debugRes?.data?.scopes, 'granular target_ids count:', targetPageIds.length);
+
+                for (const targetPageId of targetPageIds) {
+                  try {
+                    const pageUrl = `${GRAPH_API_BASE}/${encodeURIComponent(targetPageId)}?fields=id,name,access_token,category&access_token=${encodeURIComponent(liveAccessToken)}`;
+                    const pageInfo = await fetchJson(pageUrl);
+                    if (pageInfo?.id && pageInfo?.access_token) {
+                      pages.push(pageInfo);
+                    }
+                  } catch (singlePageErr: any) {
+                    console.warn(`[Meta OAuth] Failed to fetch granular Page ${targetPageId}:`, singlePageErr?.response?.data?.error?.message || singlePageErr?.message);
+                  }
+                }
+              } catch (debugErr: any) {
+                console.warn('[Meta OAuth] debug_token fallback warning:', debugErr?.response?.data?.error?.message || debugErr?.message);
+              }
+            }
 
             if (pages.length === 0) {
               res.status(400).json({
