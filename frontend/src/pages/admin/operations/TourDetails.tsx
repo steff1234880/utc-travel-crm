@@ -933,7 +933,7 @@ export default function TourDetails() {
                       <span><strong>Department:</strong> {tour.coordinator.department.name}</span>
                     )}
                     {tour.coordinator.user?.email && (
-                      <span><strong>Email:</strong> {tour.coordinator.user.email}</span>
+                      <span><strong>Email:</strong> {tour.coordinator.user?.email || '—'}</span>
                     )}
                   </div>
                 )}

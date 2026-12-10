@@ -36,6 +36,10 @@ import HomePageManagement from './pages/admin/website/HomePageManagement';
 import FooterManagement from './pages/admin/website/FooterManagement';
 import PayrollManagement from './pages/admin/hr/PayrollManagement';
 import IncentiveManagement from './pages/admin/hr/IncentiveManagement';
+import HrmsDashboard from './pages/admin/hrms/HrmsDashboard';
+import EmployeeJoiningForm from './pages/admin/hrms/EmployeeJoiningForm';
+import EmployeeDirectory from './pages/admin/hrms/EmployeeDirectory';
+import EmployeeProfile from './pages/admin/hrms/EmployeeProfile';
 
 import SalesDashboard from './pages/admin/crm/SalesDashboard';
 import MetaAnalytics from './pages/admin/crm/MetaAnalytics';
@@ -209,6 +213,12 @@ function App() {
               <Route path="employees" element={<ProtectedRoute requiredModule="Employees"><EmployeeList /></ProtectedRoute>} />
               <Route path="payroll" element={<ProtectedRoute requiredModule="Salary"><PayrollManagement /></ProtectedRoute>} />
               <Route path="incentives" element={<ProtectedRoute><IncentiveManagement /></ProtectedRoute>} />
+
+              {/* HRMS - Joining & Onboarding (backend enforces RBAC on every endpoint) */}
+              <Route path="hrms" element={<ProtectedRoute requiredPermission="hr:view"><HrmsDashboard /></ProtectedRoute>} />
+              <Route path="hrms/join" element={<ProtectedRoute requiredPermission="employees:create"><EmployeeJoiningForm /></ProtectedRoute>} />
+              <Route path="hrms/directory" element={<ProtectedRoute requiredPermission="employees:view"><EmployeeDirectory /></ProtectedRoute>} />
+              <Route path="hrms/employees/:id" element={<ProtectedRoute><EmployeeProfile /></ProtectedRoute>} />
               
               {/* Website & Catalog */}
               <Route path="packages" element={<ProtectedRoute requiredModule="Packages"><PackageManagement /></ProtectedRoute>} />

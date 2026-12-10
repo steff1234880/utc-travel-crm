@@ -71,7 +71,7 @@ model Designation {
 
 model Employee {
   id                            String                      @id @default(uuid())
-  userId                        String                      @unique
+  userId                        String?                     @unique
   firstName                     String
   lastName                      String
   createdAt                     DateTime                    @default(now())
@@ -93,7 +93,7 @@ model Employee {
   designation                   Designation?                @relation(fields: [designationId], references: [id])
   reportingManager              Employee?                   @relation("ReportingManager", fields: [reportingManagerId], references: [id])
   subordinates                  Employee[]                  @relation("ReportingManager")
-  user                          User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                          User?                       @relation(fields: [userId], references: [id], onDelete: Cascade)
   activities                    EmployeeActivity[]
   bonuses                       EmployeeBonus[]
   documents                     EmployeeDocument[]
@@ -125,6 +125,83 @@ model Employee {
   leadAssignmentsReceived       LeadAssignmentHistory[]     @relation("LeadAssignedToEmployee")
   leadAssignmentsPrevious       LeadAssignmentHistory[]     @relation("LeadPreviousAssignee")
   performanceScores             EmployeePerformanceScore[]
+  onboarding                    EmployeeOnboarding?
+  driveDocuments                EmployeeDriveDocument[]
+  employmentContracts           EmploymentContract[]
+}
+
+// ---------------------------------------------------------------------------
+// HRMS - Employee Joining & Onboarding
+// Documents and contracts are stored as Google Drive links only (no uploads).
+// ---------------------------------------------------------------------------
+
+// Concurrency-safe counters (e.g. key "EMPLOYEE_ID" -> UTC-EMP-0001).
+model HrSequence {
+  key       String   @id
+  lastValue Int      @default(0)
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model EmployeeOnboarding {
+  id                    String    @id @default(uuid())
+  employeeId            String    @unique
+  personalEmail         String?
+  phone                 String?
+  gender                String?
+  workLocation          String?
+  probationEndDate      DateTime?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  onboardingStatus      String    @default("IN_PROGRESS")
+  notes                 String?   @db.Text
+  createdById           String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now()) @updatedAt
+  employee              Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model EmployeeDriveDocument {
+  id                  String    @id @default(uuid())
+  employeeId          String
+  documentType        String
+  title               String
+  driveUrl            String    @db.Text
+  driveFileId         String?
+  remarks             String    @db.Text
+  verificationStatus  String    @default("PENDING")
+  verificationRemarks String?   @db.Text
+  verifiedById        String?
+  verifiedAt          DateTime?
+  isArchived          Boolean   @default(false)
+  createdById         String?
+  updatedById         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @default(now()) @updatedAt
+  employee            Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
+  @@index([verificationStatus])
+}
+
+model EmploymentContract {
+  id           String    @id @default(uuid())
+  employeeId   String
+  version      Int
+  contractType String
+  startDate    DateTime
+  endDate      DateTime?
+  driveUrl     String    @db.Text
+  driveFileId  String?
+  remarks      String    @db.Text
+  status       String    @default("ACTIVE")
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt
+  employee     Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, version])
+  @@index([employeeId])
+  @@index([status])
 }
 
 model EmployeeDocument {

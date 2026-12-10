@@ -6,7 +6,7 @@ import {
   UserSquare2, PieChart, CreditCard, Receipt, RefreshCcw, Compass, 
   MapPin, Building, Plane, Train, Bus, ShieldCheck, KeyRound, LogOut, Lock, MessageSquare, LayoutTemplate,
   Menu, X, ChevronDown, ChevronRight, LayoutGrid, Download, Sparkles, MessageCircle, ArrowRight, Clock, CalendarCheck,
-  Share2, Award
+  Share2, Award, ClipboardList, UserPlus, Contact
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationsDropdown } from '../components/admin/NotificationsDropdown';
@@ -19,6 +19,7 @@ interface NavSubItem {
   icon: any;
   module?: string;
   roles?: string[];
+  permission?: string;
 }
 
 interface NavCategory {
@@ -33,7 +34,7 @@ interface NavCategory {
 export default function AdminLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout, hasModuleAccess, hasRole } = useAuth();
+  const { user, logout, hasModuleAccess, hasRole, hasPermission } = useAuth();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [showAllModulesInSidebar, setShowAllModulesInSidebar] = useState(false);
 
@@ -144,6 +145,9 @@ export default function AdminLayout() {
       badgeColor: 'bg-purple-50 text-purple-700 border border-purple-100',
       items: [
         { name: 'HR Dashboard', path: '/admin/hr', icon: Building2, module: 'HR' },
+        { name: 'Onboarding Dashboard', path: '/admin/hrms', icon: ClipboardList, permission: 'hr:view' },
+        { name: 'Employee Joining', path: '/admin/hrms/join', icon: UserPlus, permission: 'employees:create' },
+        { name: 'Employee Directory', path: '/admin/hrms/directory', icon: Contact, permission: 'employees:view' },
         { name: 'Attendance', path: '/admin/attendance', icon: Clock },
         { name: 'Leaves', path: '/admin/leaves', icon: CalendarCheck },
         { name: 'Departments', path: '/admin/departments', icon: Building2, module: 'HR' },
@@ -202,6 +206,9 @@ export default function AdminLayout() {
       return true;
     }
 
+    if (item.permission) {
+      return hasPermission(item.permission);
+    }
     if (item.roles) {
       return hasRole(item.roles);
     }

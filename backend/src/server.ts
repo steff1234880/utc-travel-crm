@@ -13,6 +13,7 @@ import blogRoutes from './routes/blogRoutes';
 import contactRoutes from './routes/contactRoutes';
 import enquiryRoutes from './routes/enquiryRoutes';
 import hrRoutes from './routes/hrRoutes';
+import hrmsRoutes from './routes/hrmsRoutes';
 import packageRoutes from './routes/packageRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import metaRoutes from './routes/metaRoutes';
@@ -75,6 +76,7 @@ app.use('/api/contact', contactRoutes);
 app.use('/api/enquiries', enquiryRoutes);
 app.use('/api/hr', hrRoutes);
 app.use('/api/hr/payroll', payrollRoutes);
+app.use('/api/hrms', hrmsRoutes);
 app.use('/api/incentives', incentiveRoutes);
 app.use('/api/packages', packageRoutes);
 app.use('/packages', packageRoutes); // Route alias for public / direct frontend calls

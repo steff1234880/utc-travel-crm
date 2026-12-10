@@ -136,7 +136,7 @@ export const createEmployee = async (req: Request, res: Response) => {
           });
           if (emp.user && !emp.user.email.startsWith('deleted_')) {
             await tx.user.update({
-              where: { id: emp.userId },
+              where: { id: emp.user.id },
               data: {
                 email: `deleted_${timestamp}_${emp.user.email}`,
                 isActive: false
@@ -398,7 +398,7 @@ export const updateEmployee = async (req: Request, res: Response) => {
       }
       
       const employeeData = await prisma.employee.findUnique({ where: { id } });
-      if (employeeData) {
+      if (employeeData?.userId) {
         await prisma.user.update({
           where: { id: employeeData.userId },
           data: { roleId: role.id }
