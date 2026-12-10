@@ -16,6 +16,7 @@ import {
   trackCapiEventController,
   getMetaAnalyticsController,
   simulateMetaLeadController,
+  retryFacebookLeadgenSubscriptionController,
 } from '../controllers/metaController';
 import { authenticate, requireModuleAccess } from '../middleware/authMiddleware';
 
@@ -41,6 +42,7 @@ router.get('/oauth/url', authenticate, requireModuleAccess('System Settings'), g
 router.post('/oauth/callback', authenticate, requireModuleAccess('System Settings'), handleOAuthCallbackController);
 router.post('/connect', authenticate, requireModuleAccess('System Settings'), connectAccountController);
 router.post('/disconnect', authenticate, requireModuleAccess('System Settings'), disconnectAccountController);
+router.post('/facebook/leadgen-subscription/retry', authenticate, requireModuleAccess('System Settings'), retryFacebookLeadgenSubscriptionController);
 
 // ==========================================
 // 4. WhatsApp & Omni Messaging (Enquiries / Sales CRM)

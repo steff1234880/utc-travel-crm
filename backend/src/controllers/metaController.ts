@@ -24,6 +24,20 @@ import {
 import { verifyMetaSignature, maskToken, decryptToken, encryptToken } from '../utils/metaCrypto';
 import { sendUpgrowWhatsAppMessage, getUpgrowApiKey } from '../services/upgrowWhatsAppService';
 import { enqueueMetaLeadgenEvent, processMetaLeadRecord } from '../services/metaLeadAdsService';
+import {
+  subscribePageToLeadgen,
+  inspectPageTokenExpiry,
+  buildFacebookLeadgenAccountUpdate,
+  readLeadgenSubscriptionState,
+  buildInstagramAccountFromPages,
+  fetchPagesWithInstagram,
+  describeGraphError,
+  LeadgenSubscriptionResult,
+} from '../services/metaPageSubscriptionService';
+import { generateOAuthState, consumeOAuthState, validateOAuthState, normalizeMetaOAuthPlatform } from '../utils/metaOAuthState';
+
+// Re-exported for existing callers/tests that import them from this controller
+export { generateOAuthState, validateOAuthState };
 
 function generateRef() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -58,8 +72,14 @@ export async function getMetaConfigController(req: Request, res: Response): Prom
     }));
 
     // Find platform specific status (prefer most recently updated active account)
-    const fbAccount = accounts.find(a => a.platform === 'FACEBOOK');
+    // Prefer the Facebook Page that still has a token over stale disconnected placeholder rows
+    const fbAccount =
+      accounts.find(a => a.platform === 'FACEBOOK' && a.accessToken && a.status !== 'DISCONNECTED') ||
+      accounts.find(a => a.platform === 'FACEBOOK');
     const igAccount = accounts.find(a => a.platform === 'INSTAGRAM');
+    const withoutToken = (a: any) => (a ? { ...a, accessToken: undefined } : null);
+    const fbPageConnected = !!fbAccount?.accessToken && fbAccount?.status !== 'DISCONNECTED';
+    const fbLeadgen = readLeadgenSubscriptionState(fbAccount);
     const waAccount = accounts.find(a => a.platform === 'WHATSAPP');
     const waMetadata = (waAccount?.metadata as any) || {};
 
@@ -86,11 +106,13 @@ export async function getMetaConfigController(req: Request, res: Response): Prom
         connections: {
           facebook: {
             connected: fbAccount?.status === 'CONNECTED',
-            account: fbAccount || null,
+            pageConnected: fbPageConnected,
+            account: withoutToken(fbAccount),
+            leadgenSubscription: fbPageConnected ? fbLeadgen : null,
           },
           instagram: {
             connected: igAccount?.status === 'CONNECTED',
-            account: igAccount || null,
+            account: withoutToken(igAccount),
           },
           whatsapp: {
             connected: waAccount?.status === 'CONNECTED',
@@ -165,28 +187,52 @@ export async function updateMetaConfigController(req: Request, res: Response): P
  * 3. POST /api/meta/connect - Connect or simulate connection of a Meta account
  */
 
-// Temporary in-memory state store for CSRF prevention in OAuth flow
-const oauthStateStore = new Map<string, { createdAt: number; redirectUri: string }>();
+// OAuth state (CSRF + originating platform) lives in utils/metaOAuthState.ts
 
-export function generateOAuthState(redirectUri: string): string {
-  const state = 'state_' + Date.now() + '_' + Math.random().toString(36).substring(2, 10);
-  oauthStateStore.set(state, { createdAt: Date.now(), redirectUri });
-  return state;
-}
+/**
+ * Subscribe a Facebook Page to leadgen, verify it, inspect the Page token expiry, and persist the outcome
+ * on the FACEBOOK MetaAccount row. Never logs or returns the access token.
+ */
+async function applyFacebookLeadgenSubscription(params: {
+  pageId: string;
+  pageAccessToken: string;
+  appId?: string | null;
+  appSecret?: string | null;
+}): Promise<LeadgenSubscriptionResult> {
+  const { pageId, pageAccessToken, appId, appSecret } = params;
+  const subscription = await subscribePageToLeadgen({ pageId, pageAccessToken, appId });
+  const expiry = await inspectPageTokenExpiry({ pageAccessToken, appId, appSecret });
 
-export function validateOAuthState(state: string): boolean {
-  if (!state || !oauthStateStore.has(state)) return false;
-  const item = oauthStateStore.get(state)!;
-  oauthStateStore.delete(state);
-  // Valid for 10 minutes (600,000 ms)
-  return (Date.now() - item.createdAt) <= 600000;
+  const existing = await prisma.metaAccount.findUnique({
+    where: { platform_accountId: { platform: 'FACEBOOK', accountId: pageId } },
+    select: { metadata: true },
+  });
+  const update = buildFacebookLeadgenAccountUpdate(existing?.metadata, subscription, expiry);
+
+  await prisma.metaAccount.update({
+    where: { platform_accountId: { platform: 'FACEBOOK', accountId: pageId } },
+    data: {
+      status: update.status,
+      errorMessage: update.errorMessage,
+      tokenExpiresAt: update.tokenExpiresAt,
+      metadata: update.metadata,
+      lastSyncAt: new Date(),
+    },
+  });
+
+  if (subscription.status === 'SUBSCRIBED') {
+    console.log(`[Meta OAuth] Page ${pageId} leadgen subscription verified (fields: ${subscription.subscribedFields.join(',')}); token expiry source: ${expiry.source}`);
+  } else {
+    console.warn(`[Meta OAuth] Page ${pageId} leadgen subscription FAILED: ${subscription.error}`);
+  }
+  return subscription;
 }
 
 export async function getOAuthUrlController(req: Request, res: Response): Promise<void> {
   try {
     const { platform = "FACEBOOK", redirectUri, configId } = req.query;
     const config = await getMetaConfig();
-    const state = generateOAuthState(String(redirectUri || ""));
+    const state = generateOAuthState(String(redirectUri || ""), normalizeMetaOAuthPlatform(platform) || 'FACEBOOK');
     const appId = config.appId || "DEMO_APP_ID";
     const baseAuthUrl = `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth`;
     
@@ -214,9 +260,22 @@ export async function getOAuthUrlController(req: Request, res: Response): Promis
 
 export async function handleOAuthCallbackController(req: Request, res: Response): Promise<void> {
   try {
-    const { code, state, platform = "FACEBOOK", redirectUri } = req.body;
-    if (!state || !validateOAuthState(state)) {
+    const { code, state, redirectUri } = req.body;
+    const stateEntry = consumeOAuthState(state);
+    if (!stateEntry) {
       res.status(400).json({ success: false, message: "Invalid or expired OAuth state parameter (CSRF detected)" });
+      return;
+    }
+
+    // The platform is taken from the server-side OAuth state, never trusted from the request body.
+    // A conflicting body value is rejected so an Instagram flow can never be processed as FACEBOOK.
+    const platform = stateEntry.platform;
+    const requestedPlatform = req.body?.platform !== undefined ? normalizeMetaOAuthPlatform(req.body.platform) : null;
+    if (requestedPlatform && requestedPlatform !== platform) {
+      res.status(400).json({
+        success: false,
+        message: `OAuth platform mismatch: this authorization was started for ${platform}, not ${requestedPlatform}. Please start the connection again.`,
+      });
       return;
     }
     if (!code) {
@@ -331,14 +390,6 @@ export async function handleOAuthCallbackController(req: Request, res: Response)
             const pageName = primaryPage.name;
             const pageAccessToken = primaryPage.access_token;
 
-            // Automatically subscribe the Facebook Page to leadgen webhook events
-            try {
-              const subUrl = `${GRAPH_API_BASE}/${pageId}/subscribed_apps?subscribed_fields=leadgen,messages&access_token=${encodeURIComponent(pageAccessToken)}`;
-              await fetchJson(subUrl, { method: 'POST' });
-            } catch (subErr) {
-              console.warn('Facebook Page subscribed_apps notification:', subErr);
-            }
-
             const saved = await upsertMetaAccount({
               platform: 'FACEBOOK',
               accountId: pageId,
@@ -355,13 +406,37 @@ export async function handleOAuthCallbackController(req: Request, res: Response)
               }
             });
 
+            // Subscribe the Page to leadgen only, confirm via GET subscribed_apps, and record the real
+            // Page token expiry from debug_token. Success is reported only when the subscription is verified.
+            const subscription = await applyFacebookLeadgenSubscription({
+              pageId,
+              pageAccessToken,
+              appId,
+              appSecret,
+            });
+
+            if (subscription.status !== 'SUBSCRIBED') {
+              res.status(400).json({
+                success: false,
+                message: `Facebook Page "${pageName}" was connected, but the Lead Ads (leadgen) webhook subscription failed: ${subscription.error}. Fix the Meta permissions, then use "Retry Lead Ads subscription".`,
+                data: {
+                  platform: saved.platform,
+                  accountId: saved.accountId,
+                  accountName: saved.accountName,
+                  subscriptionStatus: 'ERROR',
+                }
+              });
+              return;
+            }
+
             res.status(200).json({
               success: true,
-              message: `Facebook Page "${pageName}" connected and subscribed to Lead Ads successfully!`,
+              message: `Facebook Page "${pageName}" connected and its Lead Ads (leadgen) webhook subscription is verified.`,
               data: {
                 platform: saved.platform,
                 accountId: saved.accountId,
                 accountName: saved.accountName,
+                subscriptionStatus: 'SUBSCRIBED',
               }
             });
             return;
@@ -371,6 +446,49 @@ export async function handleOAuthCallbackController(req: Request, res: Response)
               success: false,
               message: pageErr?.response?.data?.error?.message || 'Failed to retrieve Facebook Pages from Meta Graph API.',
             });
+            return;
+          }
+        }
+
+        // Instagram: record the Instagram professional account linked to a managed Page.
+        // Writes only an INSTAGRAM record; the FACEBOOK Page record and its Page token are never touched.
+        // Instagram Lead Ads need no separate webhook: they arrive via the linked Page's leadgen subscription.
+        if (platform === 'INSTAGRAM' && liveAccessToken) {
+          try {
+            const pagesWithIg = await fetchPagesWithInstagram(liveAccessToken);
+            const igRecord = buildInstagramAccountFromPages(pagesWithIg);
+            if (!igRecord) {
+              res.status(400).json({
+                success: false,
+                message: 'No Instagram professional account is linked to a Facebook Page you manage. Link the Instagram account to the Facebook Page in Meta Business Suite, then try again.',
+              });
+              return;
+            }
+
+            const savedIg = await upsertMetaAccount({
+              platform: 'INSTAGRAM',
+              accountId: igRecord.accountId,
+              accountName: igRecord.accountName,
+              accessToken: liveAccessToken,
+              tokenExpiresAt: tokenExpiresIn ? new Date(Date.now() + tokenExpiresIn * 1000) : null,
+              scope: 'pages_show_list,instagram_basic,instagram_manage_messages',
+              metadata: igRecord.metadata,
+            });
+
+            res.status(200).json({
+              success: true,
+              message: `Instagram account ${igRecord.accountName} linked (via Page "${igRecord.metadata.linked_page_name || igRecord.metadata.linked_page_id}"). Instagram Lead Ads are received through the connected Facebook Page's Lead Ads subscription.`,
+              data: {
+                platform: savedIg.platform,
+                accountId: savedIg.accountId,
+                accountName: savedIg.accountName,
+              }
+            });
+            return;
+          } catch (igErr: any) {
+            const igMessage = describeGraphError(igErr, [liveAccessToken]);
+            console.error('[Meta OAuth] Instagram account lookup failed:', igMessage);
+            res.status(400).json({ success: false, message: `Failed to link Instagram account: ${igMessage}` });
             return;
           }
         }
@@ -408,6 +526,72 @@ export async function handleOAuthCallbackController(req: Request, res: Response)
     res.status(200).json({ success: true, message: "Account connected successfully via Meta OAuth", data: saved });
   } catch (error: any) {
     res.status(500).json({ success: false, message: "OAuth callback failed" });
+  }
+}
+
+/**
+ * 3.0.1 POST /api/meta/facebook/leadgen-subscription/retry
+ * Re-run (idempotently) the leadgen subscription + verification for an already connected Facebook Page,
+ * using its stored Page token. No new OAuth dialog is required. Also refreshes the Page token expiry.
+ */
+export async function retryFacebookLeadgenSubscriptionController(req: Request, res: Response): Promise<void> {
+  try {
+    const requestedAccountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
+
+    const account = await prisma.metaAccount.findFirst({
+      where: {
+        platform: 'FACEBOOK',
+        ...(requestedAccountId ? { accountId: requestedAccountId } : {}),
+        accessToken: { not: null },
+        status: { not: 'DISCONNECTED' },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    if (!account?.accessToken) {
+      res.status(404).json({
+        success: false,
+        message: 'No connected Facebook Page with a stored Page access token was found. Connect the Facebook Page first.',
+      });
+      return;
+    }
+
+    const pageAccessToken = decryptToken(account.accessToken);
+    if (!pageAccessToken || pageAccessToken === account.accessToken) {
+      res.status(422).json({
+        success: false,
+        message: 'The stored Facebook Page token could not be decrypted (the encryption secret may have changed). Reconnect the Facebook Page.',
+      });
+      return;
+    }
+
+    const config = await getMetaConfig();
+    const appSecret = config.appSecret ? decryptToken(config.appSecret) : '';
+
+    const subscription = await applyFacebookLeadgenSubscription({
+      pageId: account.accountId,
+      pageAccessToken,
+      appId: config.appId,
+      appSecret,
+    });
+
+    if (subscription.status === 'SUBSCRIBED') {
+      res.status(200).json({
+        success: true,
+        message: `Lead Ads (leadgen) subscription verified for Facebook Page "${account.accountName}".`,
+        data: { accountId: account.accountId, subscriptionStatus: 'SUBSCRIBED', subscribedFields: subscription.subscribedFields },
+      });
+      return;
+    }
+
+    res.status(422).json({
+      success: false,
+      message: `Lead Ads (leadgen) subscription failed for Facebook Page "${account.accountName}": ${subscription.error}`,
+      data: { accountId: account.accountId, subscriptionStatus: 'ERROR' },
+    });
+  } catch (error: any) {
+    console.error('retryFacebookLeadgenSubscriptionController error:', describeGraphError(error));
+    res.status(500).json({ success: false, message: 'Failed to retry the Facebook Lead Ads subscription' });
   }
 }
 

@@ -41,7 +41,14 @@ interface MetaConfigResponse {
   connections: {
     facebook: {
       connected: boolean;
+      pageConnected?: boolean;
       account: any | null;
+      leadgenSubscription?: {
+        status: 'SUBSCRIBED' | 'ERROR' | 'UNVERIFIED';
+        error: string | null;
+        checkedAt: string | null;
+        subscribedFields: string[];
+      } | null;
     };
     instagram: {
       connected: boolean;
@@ -95,7 +102,8 @@ export default function MetaIntegrationTab() {
   const [isConnectingFacebook, setIsConnectingFacebook] = useState(false);
   const oauthCallbackHandledRef = useRef(false);
 
-  // Handle Facebook OAuth redirect callback (?code=...&state=...)
+  // Handle Meta OAuth redirect callback (?code=...&state=...) for Facebook and Instagram.
+  // The platform is resolved by the backend from the OAuth state, so it is not sent from here.
   useEffect(() => {
     if (oauthCallbackHandledRef.current || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -111,7 +119,6 @@ export default function MetaIntegrationTab() {
       .post('/meta/oauth/callback', {
         code,
         state,
-        platform: 'FACEBOOK',
         redirectUri,
       })
       .then((res) => {
@@ -120,7 +127,7 @@ export default function MetaIntegrationTab() {
         queryClient.invalidateQueries({ queryKey: ['meta-config'] });
         setNotification({
           type: 'success',
-          message: res.data?.message || 'Facebook Page connected successfully!',
+          message: res.data?.message || 'Meta account connected successfully!',
         });
         if (window.opener && !window.opener.closed) {
           window.close();
@@ -128,13 +135,16 @@ export default function MetaIntegrationTab() {
       })
       .catch((err: any) => {
         window.history.replaceState({}, '', '/admin/settings?tab=meta');
+        // A Page may have been saved with a failed Lead Ads subscription; refresh to show its error state
+        queryClient.invalidateQueries({ queryKey: ['meta-config'] });
         setNotification({
           type: 'error',
-          message: err?.response?.data?.message || 'Failed to complete Facebook OAuth connection.',
+          message: err?.response?.data?.message || 'Failed to complete Meta OAuth connection.',
         });
       })
       .finally(() => {
         setIsConnectingFacebook(false);
+        setIsConnectingInstagram(false);
       });
   }, [queryClient]);
 
@@ -557,7 +567,23 @@ export default function MetaIntegrationTab() {
   });
 
   const configData = data?.data?.config;
+  // Re-run the Facebook Page leadgen subscription using the stored Page token (no OAuth reconnect)
+  const retryLeadgenMutation = useMutation({
+    mutationFn: async () => api.post('/meta/facebook/leadgen-subscription/retry', {}),
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] });
+      setNotification({ type: 'success', message: res?.data?.message || 'Lead Ads subscription verified.' });
+    },
+    onError: (err: any) => {
+      queryClient.invalidateQueries({ queryKey: ['meta-config'] });
+      setNotification({ type: 'error', message: err?.response?.data?.message || 'Failed to retry the Lead Ads subscription.' });
+    },
+  });
+
   const connections = data?.data?.connections;
+  const fbPageConnected = connections?.facebook?.pageConnected ?? !!connections?.facebook?.connected;
+  const fbLeadgen = connections?.facebook?.leadgenSubscription || null;
+  const fbLeadgenStatus = fbPageConnected ? fbLeadgen?.status || 'UNVERIFIED' : null;
 
   return (
     <div className="space-y-6 sm:space-y-8 max-w-5xl w-full min-w-0">
@@ -615,28 +641,65 @@ export default function MetaIntegrationTab() {
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-black uppercase tracking-wider text-blue-600">Facebook Page</span>
               <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                connections?.facebook?.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                fbLeadgenStatus === 'SUBSCRIBED' ? 'bg-emerald-100 text-emerald-700' :
+                fbLeadgenStatus === 'ERROR' ? 'bg-rose-100 text-rose-700' :
+                fbLeadgenStatus === 'UNVERIFIED' ? 'bg-amber-100 text-amber-700' :
+                'bg-slate-100 text-slate-500'
               }`}>
-                {connections?.facebook?.connected ? 'Connected' : 'Not Connected'}
+                {fbLeadgenStatus === 'SUBSCRIBED' ? 'Connected' :
+                  fbLeadgenStatus === 'ERROR' ? 'Lead Ads Error' :
+                  fbLeadgenStatus === 'UNVERIFIED' ? 'Unverified' :
+                  'Not Connected'}
               </span>
             </div>
             <p className="text-sm font-bold text-slate-800">
               {connections?.facebook?.account?.accountName || 'UTC Travel Facebook Page'}
             </p>
             <p className="text-xs text-slate-500 mt-1">Lead Ads, Messenger & Page Engagement</p>
+            {fbLeadgenStatus === 'SUBSCRIBED' && (
+              <p className="text-[11px] text-emerald-700 mt-2 flex items-center gap-1">
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                Lead Ads webhook subscribed (Facebook & Instagram forms)
+                {fbLeadgen?.checkedAt ? ` · checked ${new Date(fbLeadgen.checkedAt).toLocaleString()}` : ''}
+              </p>
+            )}
+            {fbLeadgenStatus === 'ERROR' && (
+              <p className="text-[11px] text-rose-700 mt-2 flex items-start gap-1 break-words">
+                <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+                <span>Lead Ads subscription failed: {fbLeadgen?.error || 'unknown error'}</span>
+              </p>
+            )}
+            {fbLeadgenStatus === 'UNVERIFIED' && (
+              <p className="text-[11px] text-amber-700 mt-2 flex items-start gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+                <span>Lead Ads webhook subscription has not been verified yet. Use "Retry Lead Ads" to check it.</span>
+              </p>
+            )}
           </div>
 
-          <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between">
+          <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
             <span className="text-[11px] text-slate-400">
-              {connections?.facebook?.connected ? 'Auto-sync active' : 'Offline'}
+              {fbLeadgenStatus === 'SUBSCRIBED' ? 'Auto-sync active' : fbPageConnected ? 'Leads not syncing' : 'Offline'}
             </span>
-            {connections?.facebook?.connected ? (
-              <button
-                onClick={() => toggleAccountMutation.mutate({ platform: 'FACEBOOK', connect: false })}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold transition-colors bg-rose-50 text-rose-600 hover:bg-rose-100"
-              >
-                Disconnect
-              </button>
+            {fbPageConnected ? (
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                {fbLeadgenStatus !== 'SUBSCRIBED' && (
+                  <button
+                    onClick={() => retryLeadgenMutation.mutate()}
+                    disabled={retryLeadgenMutation.isPending}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold transition-colors bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${retryLeadgenMutation.isPending ? 'animate-spin' : ''}`} />
+                    {retryLeadgenMutation.isPending ? 'Checking...' : 'Retry Lead Ads'}
+                  </button>
+                )}
+                <button
+                  onClick={() => toggleAccountMutation.mutate({ platform: 'FACEBOOK', connect: false })}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold transition-colors bg-rose-50 text-rose-600 hover:bg-rose-100"
+                >
+                  Disconnect
+                </button>
+              </div>
             ) : (
               <button
                 onClick={launchFacebookOAuth}
