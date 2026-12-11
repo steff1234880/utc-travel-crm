@@ -7,6 +7,7 @@ validateProductionEnvironment();
 import express from 'express';
 import { startUpgrowWebhookRecovery } from './controllers/upgrowWhatsAppController';
 import { startMetaLeadAdsRecovery } from './services/metaLeadAdsService';
+import { ensureHrmsSchema } from './services/hrmsSchemaService';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes';
 import blogRoutes from './routes/blogRoutes';
@@ -137,6 +138,9 @@ const server = app.listen(PORT, HOST, () => {
 
   // Recover Meta Lead Ads (Facebook/Instagram) events that were saved but not processed
   startMetaLeadAdsRecovery();
+
+  // Create the HRMS onboarding tables if this database has never had the HRMS migration applied
+  ensureHrmsSchema().catch(() => {});
 });
 
 // Graceful shutdown handling for container environments (Render/Docker)

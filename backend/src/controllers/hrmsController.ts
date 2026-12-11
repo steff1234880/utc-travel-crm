@@ -5,6 +5,7 @@ import prisma from '../utils/prisma';
 import { logAudit } from '../utils/auditLogger';
 import { hashPassword, validatePasswordStrength } from '../utils/password.utils';
 import { allocateEmploymentId, peekNextEmploymentId } from '../services/hrmsService';
+import { getHrmsSchemaStatus, isMissingTableError } from '../services/hrmsSchemaService';
 import {
   canAssignRole,
   contractDisplayStatus,
@@ -45,6 +46,15 @@ const sendError = (res: Response, error: unknown, fallback: string) => {
       success: false,
       message: first ? `${first.path.join('.') || 'input'}: ${first.message}` : 'Invalid input',
       errors: error.issues.map(i => ({ path: i.path.join('.'), message: i.message })),
+    });
+  }
+  if (isMissingTableError(error)) {
+    const schema = getHrmsSchemaStatus();
+    console.error(`[HRMS] ${fallback}: HRMS database tables are missing (schema state ${schema.state}${schema.error ? `: ${schema.error}` : ''})`);
+    return res.status(503).json({
+      success: false,
+      code: 'HRMS_SCHEMA_MISSING',
+      message: 'HRMS database tables are not installed yet. The server applies them automatically on startup; please retry shortly or contact the administrator if this persists.',
     });
   }
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -117,6 +127,7 @@ export const getHrmsDashboard = async (_req: Request, res: Response) => {
       pendingDocuments,
       rejectedDocuments,
       contractsExpiringSoon,
+      contractsExpiringSoonCount,
       employeesWithoutContract,
       departmentGroups,
       departments,
@@ -137,6 +148,9 @@ export const getHrmsDashboard = async (_req: Request, res: Response) => {
           id: true, contractType: true, endDate: true, version: true,
           employee: { select: { id: true, employeeId: true, firstName: true, lastName: true } },
         },
+      }),
+      prisma.employmentContract.count({
+        where: { status: 'ACTIVE', endDate: { gte: now, lte: in30Days }, employee: activeEmployeeWhere },
       }),
       prisma.employee.count({ where: { ...activeEmployeeWhere, employmentContracts: { none: { status: 'ACTIVE' } } } }),
       prisma.employee.groupBy({ by: ['departmentId'], where: activeEmployeeWhere, _count: { _all: true } }),
@@ -175,7 +189,7 @@ export const getHrmsDashboard = async (_req: Request, res: Response) => {
           withoutSystemUser,
           pendingDocuments,
           rejectedDocuments,
-          contractsExpiringSoon: contractsExpiringSoon.length,
+          contractsExpiringSoon: contractsExpiringSoonCount,
           employeesWithoutContract,
         },
         departmentBreakdown,

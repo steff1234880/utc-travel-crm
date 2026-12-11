@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requirePermission } from '../middleware/authMiddleware';
+import { ensureHrmsSchema } from '../services/hrmsSchemaService';
 import {
   addDriveDocument,
   addEmploymentContract,
@@ -26,6 +27,13 @@ import {
 const router = Router();
 
 router.use(authenticate);
+
+// Make sure the HRMS tables exist before any HRMS query runs (instant once the schema is ready;
+// retries automatically if the startup check could not reach the database).
+router.use(async (_req, _res, next) => {
+  await ensureHrmsSchema();
+  next();
+});
 
 router.get('/dashboard', requirePermission('hr:view'), getHrmsDashboard);
 router.get('/lookups', requirePermission('employees:view'), getHrmsLookups);

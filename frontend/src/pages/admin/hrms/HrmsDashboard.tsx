@@ -37,17 +37,35 @@ export default function HrmsDashboard() {
   const { hasPermission } = useAuth();
   const canJoin = hasPermission('employees:create');
 
-  const { data, isLoading, isError, refetch } = useQuery<DashboardData>({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery<DashboardData>({
     queryKey: ['hrms-dashboard'],
     queryFn: async () => (await api.get('/hrms/dashboard')).data.data,
+    // Permission / validation errors will not fix themselves; only retry server or network failures
+    retry: (failureCount, err: any) => {
+      const status = err?.response?.status;
+      return (!status || status >= 500) && failureCount < 2;
+    },
   });
 
   if (isLoading) return <div className="p-8 text-center text-slate-500">Loading HRMS dashboard...</div>;
   if (isError || !data) {
+    const status = (error as any)?.response?.status;
+    const serverMessage = (error as any)?.response?.data?.message || (error as any)?.response?.data?.error;
+    const detail =
+      status === 403
+        ? 'You do not have permission to view the HRMS dashboard (requires HR view access). Ask an administrator to update your role.'
+        : status === 401
+          ? 'Your session has expired. Please sign in again.'
+          : serverMessage || (status ? `The server returned an error (HTTP ${status}).` : 'The server could not be reached. Check your connection and try again.');
     return (
       <div className="p-8 text-center">
-        <p className="text-red-600 font-semibold mb-3">Failed to load HRMS dashboard</p>
-        <button className={secondaryButton} onClick={() => refetch()}>Retry</button>
+        <p className="text-red-600 font-semibold mb-2">Failed to load HRMS dashboard</p>
+        <p className="text-sm text-slate-500 mb-4 max-w-lg mx-auto">{detail}</p>
+        {status !== 403 && (
+          <button className={secondaryButton} onClick={() => refetch()} disabled={isFetching}>
+            {isFetching ? 'Retrying...' : 'Retry'}
+          </button>
+        )}
       </div>
     );
   }
@@ -78,6 +96,15 @@ export default function HrmsDashboard() {
           {canJoin && <Link to="/admin/hrms/join" className={primaryButton}><UserPlus className="w-4 h-4" /> New Joining</Link>}
         </div>
       </div>
+
+      {t.totalEmployees === 0 && (
+        <div className="bg-white p-5 rounded-2xl border border-dashed border-slate-300 text-center">
+          <p className="font-bold text-slate-800">No employees have joined yet</p>
+          <p className="text-sm text-slate-500 mt-1">
+            {canJoin ? 'Use New Joining to add the first employee; their onboarding progress will appear here.' : 'Onboarding statistics will appear here once employees are added.'}
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {cards.map(card => (
