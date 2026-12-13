@@ -3,6 +3,7 @@ import { Activity, DollarSign, Users, Briefcase, TrendingUp, XCircle, Layers, Tr
 import api from '../../../services/api';
 import QuickAttendanceWidget from '../../../components/admin/QuickAttendanceWidget';
 import LeadAssignmentOverviewModal from '../../../components/admin/crm/LeadAssignmentOverviewModal';
+import SalesReportExport from '../../../components/admin/crm/SalesReportExport';
 import { useAuth } from '../../../context/AuthContext';
 
 const SalesDashboard = () => {
@@ -12,6 +13,8 @@ const SalesDashboard = () => {
   const [isOverviewOpen, setIsOverviewOpen] = useState(false);
 
   const canManageSettings = hasRole(['CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN']);
+  // Same roles as the /crm/sales/report endpoint; the report itself is scoped per role on the server
+  const canExportSalesReport = hasRole(['Sales Manager', 'Sales Executive', 'CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN']);
   const canAssignLeads = hasRole(['Sales Manager', 'CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN']) ||
     hasPermission('sales_crm:manage') ||
     hasPermission('sales_crm:assign');
@@ -40,15 +43,18 @@ const SalesDashboard = () => {
           <h1 className="text-3xl font-bold text-gray-900">Sales Dashboard</h1>
           <p className="text-sm text-gray-500 mt-1">Real-time overview of pipeline, leads, and sales conversion.</p>
         </div>
-        {canAssignLeads && (
-          <button
-            onClick={() => setIsOverviewOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 text-xs font-bold shadow-2xs transition-colors self-start sm:self-auto"
-          >
-            <Users className="w-4 h-4 text-blue-600" />
-            <span>Lead Assignment Overview</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {canExportSalesReport && <SalesReportExport />}
+          {canAssignLeads && (
+            <button
+              onClick={() => setIsOverviewOpen(true)}
+              className="flex items-center gap-2 px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 text-xs font-bold shadow-2xs transition-colors self-start sm:self-auto"
+            >
+              <Users className="w-4 h-4 text-blue-600" />
+              <span>Lead Assignment Overview</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Employee Attendance Check-In / Check-Out Controls */}
