@@ -258,6 +258,34 @@ async function main() {
       if (process.env.SALES_REPORT_PDF_OUT) fs.writeFileSync(process.env.SALES_REPORT_PDF_OUT, r.buf);
     });
 
+    await step('booking of an archived (deleted) lead is still counted', async () => {
+      // Deleting a lead that has quotations archives it instead (leadController); its booking and money must stay in the report.
+      const before = (await getJson(admin.token, Q)).body.data;
+      const exBefore = (await getJson(ex2U.token, Q)).body.data.summary;
+      const L6 = await mkLead('L6', custs[3].id, ex2.id, ist('2026-11-10'), 'Website');
+      const B6 = await mkBooking(L6.id, custs[3].id, 30000, ist('2026-11-11'));
+      await pay(custs[3].id, 30000, ist('2026-11-11'), { quotationId: B6.q.id });
+      await prisma.salesLead.update({ where: { id: L6.id }, data: { status: 'ARCHIVED', pipelineStageId: null } });
+
+      const after = (await getJson(admin.token, Q)).body.data;
+      const e2 = after.executives.find((r: any) => r.code === `${TAG}-E2`);
+      const e2Before = before.executives.find((r: any) => r.code === `${TAG}-E2`);
+      assert.strictEqual(e2.bookings, e2Before.bookings + 1);
+      assert.strictEqual(e2.salesValue, e2Before.salesValue + 30000);
+      assert.strictEqual(e2.collected, e2Before.collected + 30000);
+      assert.strictEqual(e2.leadsReceived, e2Before.leadsReceived, 'archived lead is not counted as a received lead');
+      assert.strictEqual(after.summary.bookingsConfirmed, before.summary.bookingsConfirmed + 1);
+      assert.strictEqual(after.summary.totalSalesValue, before.summary.totalSalesValue + 30000);
+      assert.strictEqual(after.summary.totalCollected, before.summary.totalCollected + 30000);
+
+      // The assigned executive still sees it; the other executive does not
+      const exAfter = (await getJson(ex2U.token, Q)).body.data.summary;
+      assert.strictEqual(exAfter.bookingsConfirmed, exBefore.bookingsConfirmed + 1);
+      assert.strictEqual(exAfter.paymentsReceivedInPeriod, exBefore.paymentsReceivedInPeriod + 30000);
+      const ex1Data = (await getJson(ex1U.token, Q)).body.data;
+      assert.ok(!ex1Data.executives.some((r: any) => r.code === `${TAG}-E2`));
+    });
+
     await step('large report: 3000 bookings render in a reasonable time', async () => {
       const many = 3000;
       const leadRows = Array.from({ length: many }, (_, i) => ({

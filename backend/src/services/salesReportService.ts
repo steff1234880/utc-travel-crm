@@ -74,6 +74,14 @@ function leadScopeWhere(scope: ReportScope): Prisma.SalesLeadWhereInput {
   return base;
 }
 
+/**
+ * Role scope for money records (bookings, payments, refunds). Unlike leadScopeWhere it ignores the lead's status:
+ * deleting a lead that has quotations archives it (leadController), and its bookings and payments must still count.
+ */
+function ownerScopeWhere(scope: ReportScope): Prisma.SalesLeadWhereInput {
+  return scope.kind === 'OWN' ? { assignedToId: scope.employeeId || '__NO_ASSIGNED_LEADS__' } : {};
+}
+
 function chunk<T>(items: T[], size = IN_CHUNK): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -215,6 +223,7 @@ function finalizePerf(rows: Map<string, PerformanceRow>): PerformanceRow[] {
 
 export async function buildSalesReport(range: ReportRange, scope: ReportScope): Promise<SalesReport> {
   const scopedLead = leadScopeWhere(scope);
+  const ownerLead = ownerScopeWhere(scope);
   const inRange = { gte: range.start, lte: range.end };
 
   // ---- Enquiries (Restricted roles: only enquiries whose lead is assigned to them)
@@ -242,7 +251,7 @@ export async function buildSalesReport(range: ReportRange, scope: ReportScope): 
 
   // ---- Bookings created in the range
   const bookingsRaw = await prisma.bookingPreparation.findMany({
-    where: { createdAt: inRange, quotation: { salesLead: scopedLead } },
+    where: { createdAt: inRange, quotation: { salesLead: ownerLead } },
     orderBy: { createdAt: 'asc' },
     select: {
       id: true, bookingRef: true, status: true, createdAt: true,
@@ -306,14 +315,14 @@ export async function buildSalesReport(range: ReportRange, scope: ReportScope): 
       ? {
           customerPayment: {
             OR: [
-              { quotation: { salesLead: scopedLead } },
-              { bookingPrep: { quotation: { salesLead: scopedLead } } },
+              { quotation: { salesLead: ownerLead } },
+              { bookingPrep: { quotation: { salesLead: ownerLead } } },
             ],
           },
         }
       : {};
   const periodRefundScope: Prisma.FinancialTransactionWhereInput =
-    scope.kind === 'OWN' ? { refund: { quotation: { salesLead: scopedLead } } } : {};
+    scope.kind === 'OWN' ? { refund: { quotation: { salesLead: ownerLead } } } : {};
   const [periodIncome, periodRefunds] = await Promise.all([
     prisma.financialTransaction.aggregate({ _sum: { amount: true }, where: { type: 'INCOME', status: 'COMPLETED', date: inRange, ...periodPaymentScope } }),
     prisma.financialTransaction.aggregate({ _sum: { amount: true }, where: { type: 'REFUND', status: 'COMPLETED', date: inRange, ...periodRefundScope } }),
