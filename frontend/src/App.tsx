@@ -42,6 +42,7 @@ import EmployeeDirectory from './pages/admin/hrms/EmployeeDirectory';
 import EmployeeProfile from './pages/admin/hrms/EmployeeProfile';
 
 import SalesDashboard from './pages/admin/crm/SalesDashboard';
+import SalesReport from './pages/admin/crm/SalesReport';
 import MetaAnalytics from './pages/admin/crm/MetaAnalytics';
 import LeadKanbanBoard from './pages/admin/crm/LeadKanbanBoard';
 import LeadDetails from './pages/admin/crm/LeadDetails';
@@ -231,6 +232,7 @@ function App() {
               <Route path="crm/dashboard" element={<ProtectedRoute requiredModule="Sales CRM"><SalesDashboard /></ProtectedRoute>} />
               <Route path="crm/meta-analytics" element={<ProtectedRoute requiredModule="Sales CRM"><MetaAnalytics /></ProtectedRoute>} />
               <Route path="crm/pipeline" element={<ProtectedRoute requiredModule="Sales CRM"><LeadKanbanBoard /></ProtectedRoute>} />
+              <Route path="crm/sales-report" element={<ProtectedRoute requiredModule="Sales CRM" requiredRole={['Sales Manager', 'Sales Executive', 'CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN']}><SalesReport /></ProtectedRoute>} />
               <Route path="crm/leads/:id" element={<ProtectedRoute requiredModule="Sales CRM"><LeadDetails /></ProtectedRoute>} />
               <Route path="crm/leads/:id/quote" element={<ProtectedRoute requiredModule="Quotations"><QuotationBuilder /></ProtectedRoute>} />
               <Route path="crm/leads/:id/quote/:quoteId" element={<ProtectedRoute requiredModule="Quotations"><QuotationBuilder /></ProtectedRoute>} />

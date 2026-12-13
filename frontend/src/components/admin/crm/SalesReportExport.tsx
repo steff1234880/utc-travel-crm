@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileDown, Loader2, X, CalendarRange } from 'lucide-react';
+import { FileDown, Loader2, CalendarRange, CheckCircle2 } from 'lucide-react';
 import api from '../../../services/api';
 
 type Preset = 'today' | 'week' | 'month' | 'custom';
@@ -46,8 +46,9 @@ const PRESETS: Array<{ key: Preset; label: string }> = [
   { key: 'custom', label: 'Custom Range' },
 ];
 
+/** Date-range form that downloads the Sales Report PDF (GET /crm/sales/report/pdf). Shown on the Sales Report page. */
 const SalesReportExport = () => {
-  const [open, setOpen] = useState(false);
+  const [downloaded, setDownloaded] = useState('');
   const [preset, setPreset] = useState<Preset>('month');
   const initial = presetRange('month');
   const [from, setFrom] = useState(initial.from);
@@ -76,6 +77,7 @@ const SalesReportExport = () => {
     }
     setBusy(true);
     setError('');
+    setDownloaded('');
     try {
       const res = await api.get('/crm/sales/report/pdf', {
         params: { from, to },
@@ -91,7 +93,7 @@ const SalesReportExport = () => {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setOpen(false);
+      setDownloaded(`UTC-Sales-Report_${from}_to_${to}.pdf downloaded.`);
     } catch (err) {
       setError(await readBlobError(err));
     } finally {
@@ -100,96 +102,81 @@ const SalesReportExport = () => {
   };
 
   return (
-    <>
-      <button
-        onClick={() => setOpen(true)}
-        className="flex items-center gap-2 px-4 py-2.5 bg-[#8b182b] text-white rounded-xl hover:bg-[#741425] text-xs font-bold shadow-sm transition-colors self-start sm:self-auto"
-      >
-        <FileDown className="w-4 h-4" />
-        <span>Download Sales Report PDF</span>
-      </button>
+    <div className="w-full max-w-2xl rounded-2xl border border-gray-100 bg-white shadow-sm">
+      <div className="flex items-center gap-2 border-b border-gray-100 px-6 py-4">
+        <CalendarRange className="w-5 h-5 text-[#8b182b]" />
+        <h2 className="text-lg font-bold text-gray-900">Download Sales Report PDF</h2>
+      </div>
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !busy && setOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="sales-report-title">
-            <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <CalendarRange className="w-5 h-5 text-[#8b182b]" />
-                <h2 id="sales-report-title" className="text-lg font-bold text-gray-900">Sales Report</h2>
-              </div>
-              <button onClick={() => setOpen(false)} disabled={busy} className="p-1 text-gray-400 hover:text-gray-600 disabled:opacity-50" aria-label="Close">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-5 px-6 py-5">
-              <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Period</p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.key}
-                      type="button"
-                      onClick={() => choosePreset(p.key)}
-                      className={`rounded-lg border px-2 py-2 text-xs font-semibold transition-colors ${
-                        preset === p.key ? 'border-[#8b182b] bg-[#8b182b]/5 text-[#8b182b]' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-semibold text-gray-600">From Date</span>
-                  <input
-                    type="date"
-                    value={from}
-                    max={today}
-                    onChange={(e) => { setFrom(e.target.value); setPreset('custom'); setError(''); }}
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-[#8b182b] focus:outline-none"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-xs font-semibold text-gray-600">To Date</span>
-                  <input
-                    type="date"
-                    value={to}
-                    min={from || undefined}
-                    onChange={(e) => { setTo(e.target.value); setPreset('custom'); setError(''); }}
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-[#8b182b] focus:outline-none"
-                  />
-                </label>
-              </div>
-
-              <p className="text-xs text-gray-500">
-                Includes all enquiries, leads, bookings and payments in the selected dates (IST). Data is limited to what your role is allowed to see.
-              </p>
-
-              {(error || validationError) && (
-                <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">{error || validationError}</div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 border-t border-gray-100 px-6 py-4">
-              <button onClick={() => setOpen(false)} disabled={busy} className="rounded-lg px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50">
-                Cancel
-              </button>
+      <div className="space-y-5 px-6 py-5">
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Period</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {PRESETS.map((p) => (
               <button
-                onClick={generate}
-                disabled={busy || !!validationError}
-                className="flex items-center gap-2 rounded-lg bg-[#8b182b] px-4 py-2 text-sm font-semibold text-white hover:bg-[#741425] disabled:opacity-60"
+                key={p.key}
+                type="button"
+                onClick={() => choosePreset(p.key)}
+                className={`rounded-lg border px-2 py-2 text-xs font-semibold transition-colors ${
+                  preset === p.key ? 'border-[#8b182b] bg-[#8b182b]/5 text-[#8b182b]' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                }`}
               >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-                {busy ? 'Generating...' : 'Generate Report'}
+                {p.label}
               </button>
-            </div>
+            ))}
           </div>
         </div>
-      )}
-    </>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-gray-600">From Date</span>
+            <input
+              type="date"
+              value={from}
+              max={today}
+              onChange={(e) => { setFrom(e.target.value); setPreset('custom'); setError(''); }}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-[#8b182b] focus:outline-none"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-gray-600">To Date</span>
+            <input
+              type="date"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => { setTo(e.target.value); setPreset('custom'); setError(''); }}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-[#8b182b] focus:outline-none"
+            />
+          </label>
+        </div>
+
+        <p className="text-xs text-gray-500">
+          Includes all enquiries, leads, bookings and payments in the selected dates (IST). Data is limited to what your role is allowed to see.
+        </p>
+
+        {downloaded && !error && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <CheckCircle2 className="w-4 h-4" />
+            {downloaded}
+          </div>
+        )}
+
+        {(error || validationError) && (
+          <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">{error || validationError}</div>
+        )}
+      </div>
+
+      <div className="flex justify-end border-t border-gray-100 px-6 py-4">
+        <button
+          onClick={generate}
+          disabled={busy || !!validationError}
+          className="flex items-center gap-2 rounded-lg bg-[#8b182b] px-4 py-2 text-sm font-semibold text-white hover:bg-[#741425] disabled:opacity-60"
+        >
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+          {busy ? 'Generating...' : 'Generate Report'}
+        </button>
+      </div>
+    </div>
   );
 };
 

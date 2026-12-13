@@ -6,7 +6,7 @@ import {
   UserSquare2, PieChart, CreditCard, Receipt, RefreshCcw, Compass, 
   MapPin, Building, Plane, Train, Bus, ShieldCheck, KeyRound, LogOut, Lock, MessageSquare, LayoutTemplate,
   Menu, X, ChevronDown, ChevronRight, LayoutGrid, Download, Sparkles, MessageCircle, ArrowRight, Clock, CalendarCheck,
-  Share2, Award, ClipboardList, UserPlus, Contact
+  Share2, Award, ClipboardList, UserPlus, Contact, FileDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { NotificationsDropdown } from '../components/admin/NotificationsDropdown';
@@ -72,6 +72,7 @@ export default function AdminLayout() {
       items: [
         { name: 'Sales CRM', path: '/admin/crm/dashboard', icon: TrendingUp, module: 'Sales CRM' },
         { name: 'Sales Pipeline', path: '/admin/crm/pipeline', icon: Columns, module: 'Sales CRM' },
+        { name: 'Sales Report', path: '/admin/crm/sales-report', icon: FileDown, module: 'Sales CRM', roles: ['Sales Manager', 'Sales Executive', 'CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN'] },
       ]
     },
     {
