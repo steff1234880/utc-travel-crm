@@ -23,7 +23,7 @@ import {
 } from '../services/metaService';
 import { verifyMetaSignature, maskToken, decryptToken, encryptToken } from '../utils/metaCrypto';
 import { sendUpgrowWhatsAppMessage, getUpgrowApiKey } from '../services/upgrowWhatsAppService';
-import { enqueueMetaLeadgenEvent, processMetaLeadRecord } from '../services/metaLeadAdsService';
+import { enqueueMetaLeadgenEvent, processMetaLeadRecord, requeueFailedMetaLeadEvents } from '../services/metaLeadAdsService';
 import {
   subscribePageToLeadgen,
   inspectPageTokenExpiry,
@@ -32,6 +32,7 @@ import {
   buildInstagramAccountFromPages,
   fetchPagesWithInstagram,
   describeGraphError,
+  exchangeForLongLivedUserToken,
   LeadgenSubscriptionResult,
 } from '../services/metaPageSubscriptionService';
 import { generateOAuthState, consumeOAuthState, validateOAuthState, normalizeMetaOAuthPlatform } from '../utils/metaOAuthState';
@@ -222,6 +223,18 @@ async function applyFacebookLeadgenSubscription(params: {
 
   if (subscription.status === 'SUBSCRIBED') {
     console.log(`[Meta OAuth] Page ${pageId} leadgen subscription verified (fields: ${subscription.subscribedFields.join(',')}); token expiry source: ${expiry.source}`);
+    if (expiry.expiresAt && expiry.expiresAt.getTime() - Date.now() < 7 * 24 * 3600 * 1000) {
+      console.warn(`[Meta OAuth] Page ${pageId} token expires at ${expiry.expiresAt.toISOString()}; leads will fail after that until the Page is reconnected.`);
+    }
+    // Leads that failed earlier (e.g. because the old Page token had expired) are still retrievable from
+    // Meta for 90 days: put them back in the queue now that a working token is stored. Idempotent and
+    // duplicate-safe (each leadgen ID is recorded in MetaProcessedEvent once it becomes an enquiry).
+    try {
+      const requeued = await requeueFailedMetaLeadEvents();
+      if (requeued > 0) console.log(`[Meta OAuth] Re-queued ${requeued} previously failed Lead Ads event(s) for retrieval`);
+    } catch (requeueErr: any) {
+      console.warn('[Meta OAuth] Could not re-queue failed Lead Ads events:', requeueErr?.message || requeueErr);
+    }
   } else {
     console.warn(`[Meta OAuth] Page ${pageId} leadgen subscription FAILED: ${subscription.error}`);
   }
@@ -339,6 +352,23 @@ export async function handleOAuthCallbackController(req: Request, res: Response)
 
         // If connecting Facebook Page, fetch the client's genuine Page(s) using the user token
         if (platform === 'FACEBOOK' && liveAccessToken) {
+          // The code exchange returns a SHORT-lived User token; Page tokens read with it expire within hours,
+          // after which every incoming lead fails at retrieval. Exchange it for a long-lived User token first
+          // so the Page tokens below never expire.
+          try {
+            const longLived = await exchangeForLongLivedUserToken({ shortLivedToken: liveAccessToken, appId, appSecret });
+            liveAccessToken = longLived.accessToken;
+            tokenExpiresIn = longLived.expiresIn;
+            console.log('[Meta OAuth] Exchanged the short-lived User token for a long-lived User token');
+          } catch (exchangeErr: any) {
+            console.error('[Meta OAuth] Long-lived token exchange failed:', exchangeErr?.message || exchangeErr);
+            res.status(400).json({
+              success: false,
+              message: 'Facebook authorization succeeded, but the token could not be converted to a long-lived token, so the Page connection would expire within hours. Check the Meta App ID / App Secret and try connecting again.',
+            });
+            return;
+          }
+
           try {
             const pagesUrl = `${GRAPH_API_BASE}/me/accounts?fields=id,name,access_token,category,tasks&access_token=${encodeURIComponent(liveAccessToken)}`;
             const pagesRes = await fetchJson(pagesUrl);

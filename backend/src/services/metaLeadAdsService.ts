@@ -344,7 +344,12 @@ export async function processMetaLeadRecord(recordId: string): Promise<void> {
       });
 
       const assignResult = await assignLeadAutomatically(salesLead.id, tx);
-      if (assignResult?.assignedTo?.id) {
+      // assignLeadAutomatically already links the enquiry to the assignee; only add the row if it is missing
+      // (avoids a duplicate EnquiryAssignment per lead).
+      const alreadyAssigned = assignResult?.assignedTo?.id
+        ? await tx.enquiryAssignment.findFirst({ where: { enquiryId: enquiry.id, employeeId: assignResult.assignedTo.id } })
+        : null;
+      if (assignResult?.assignedTo?.id && !alreadyAssigned) {
         await tx.enquiryAssignment.create({
           data: {
             enquiryId: enquiry.id,
@@ -419,6 +424,30 @@ export async function recoverPendingMetaLeadEvents(): Promise<number> {
     await processMetaLeadRecord(row.id);
   }
   return pending.length;
+}
+
+/**
+ * Put META_LEADGEN records that exhausted their retries back in the queue (e.g. after the Facebook Page is
+ * reconnected with a working token). Meta keeps leads retrievable for 90 days, so older rows are left alone.
+ * Duplicate-safe: processing skips any leadgen ID already recorded in MetaProcessedEvent.
+ */
+export async function requeueFailedMetaLeadEvents(): Promise<number> {
+  const result = await prisma.metaMessage.updateMany({
+    where: {
+      platform: 'META_LEADGEN',
+      status: 'FAILED',
+      errorCode: null,
+      createdAt: { gte: new Date(Date.now() - 89 * 24 * 3600 * 1000) },
+    },
+    data: { status: 'RECEIVED', errorCode: `${META_LEAD_QUEUE_PREFIX}0` },
+  });
+  if (result.count > 0) {
+    logMetaLeadStep('LEADGEN_REQUEUED', { count: result.count });
+    recoverPendingMetaLeadEvents().catch((err) => {
+      console.warn('[Meta Lead Ads] Re-queue recovery warning:', err?.message || err);
+    });
+  }
+  return result.count;
 }
 
 export function startMetaLeadAdsRecovery(): void {

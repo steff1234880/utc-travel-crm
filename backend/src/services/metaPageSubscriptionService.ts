@@ -90,6 +90,48 @@ async function graphRequest(
 }
 
 /**
+ * Exchange the short-lived User token returned by the OAuth `code` exchange for a long-lived User token
+ * (grant_type=fb_exchange_token). Page tokens read from /me/accounts with a SHORT-lived User token are
+ * themselves short-lived (they expire within hours), after which every leadgen webhook fails at lead
+ * retrieval. Page tokens read with a LONG-lived User token do not expire.
+ */
+export async function exchangeForLongLivedUserToken(params: {
+  shortLivedToken: string;
+  appId: string;
+  appSecret: string;
+}): Promise<{ accessToken: string; expiresIn: number | null }> {
+  const { shortLivedToken, appId, appSecret } = params;
+  const qs = new URLSearchParams({
+    grant_type: 'fb_exchange_token',
+    client_id: appId,
+    client_secret: appSecret,
+    fb_exchange_token: shortLivedToken,
+  }).toString();
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GRAPH_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${GRAPH_BASE}/oauth/access_token?${qs}`, { method: 'GET', signal: controller.signal });
+    let data: any = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok || !data?.access_token) {
+      const err = { response: { data, status: res.status } };
+      throw new Error(`Long-lived token exchange failed: ${describeGraphError(err, [shortLivedToken, appSecret])}`);
+    }
+    const expiresIn = Number(data.expires_in);
+    return { accessToken: String(data.access_token), expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : null };
+  } catch (err: any) {
+    throw new Error(redactSecrets(err?.message || String(err), [shortLivedToken, appSecret]));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Subscribe a Page to the app's `leadgen` webhook and confirm it with GET /{page-id}/subscribed_apps.
  * Returns SUBSCRIBED only when Meta answered `success: true` AND the read-back lists `leadgen`.
  * Idempotent: safe to call again for an already-subscribed Page (used by the retry action).
