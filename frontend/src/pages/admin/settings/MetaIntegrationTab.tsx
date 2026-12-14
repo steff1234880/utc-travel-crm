@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api from '../../../services/api';
+import api, { API_URL } from '../../../services/api';
 import {
   Share2,
   CheckCircle2,
@@ -19,6 +19,12 @@ import {
   ChevronRight,
   Database
 } from 'lucide-react';
+
+// Meta must call the backend, not the frontend site: build the callback URL from the API base URL
+// (VITE_API_URL), falling back to this page's origin only when the API is served from the same host.
+const webhookCallbackUrl = /^https?:\/\//i.test(API_URL)
+  ? `${API_URL}/meta/webhook`
+  : `${typeof window !== 'undefined' ? window.location.origin : ''}${API_URL}/meta/webhook`;
 
 interface MetaConfigResponse {
   config: {
@@ -968,7 +974,7 @@ export default function MetaIntegrationTab() {
           <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700">
             <span className="text-slate-400 block mb-1">Webhook Callback URL:</span>
             <code className="text-indigo-300 font-mono text-[11px] select-all break-all">
-              {typeof window !== 'undefined' ? `${window.location.origin}/api/meta/webhook` : 'https://api.utctravel.com/api/meta/webhook'}
+              {webhookCallbackUrl}
             </code>
           </div>
           <div className="bg-slate-800/80 p-3.5 rounded-xl border border-slate-700">
