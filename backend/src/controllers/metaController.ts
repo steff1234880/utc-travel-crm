@@ -226,8 +226,8 @@ async function applyFacebookLeadgenSubscription(params: {
     if (expiry.expiresAt && expiry.expiresAt.getTime() - Date.now() < 7 * 24 * 3600 * 1000) {
       console.warn(`[Meta OAuth] Page ${pageId} token expires at ${expiry.expiresAt.toISOString()}; leads will fail after that until the Page is reconnected.`);
     }
-    // Leads that failed earlier (e.g. because the old Page token had expired) are still retrievable from
-    // Meta for 90 days: put them back in the queue now that a working token is stored. Idempotent and
+    // Leads that failed within the last 14 days (e.g. because the old Page token had expired) are put back
+    // in the queue now that a working token is stored; older failures are left alone. Idempotent and
     // duplicate-safe (each leadgen ID is recorded in MetaProcessedEvent once it becomes an enquiry).
     try {
       const requeued = await requeueFailedMetaLeadEvents();

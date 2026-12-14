@@ -27,6 +27,7 @@ import {
   processMetaLeadRecord,
   requeueFailedMetaLeadEvents,
   stopMetaLeadAdsRecovery,
+  META_LEAD_RECOVERY_WINDOW_DAYS,
 } from '../src/services/metaLeadAdsService';
 import { exchangeForLongLivedUserToken } from '../src/services/metaPageSubscriptionService';
 
@@ -163,6 +164,48 @@ async function main() {
       assert.strictEqual(await prisma.enquiry.count(), 2);
       assert.strictEqual(await requeueFailedMetaLeadEvents(), 0, 'nothing left to re-queue');
       assert.strictEqual(await prisma.enquiry.count(), 2);
+    });
+
+    await test(`recovery window is ${META_LEAD_RECOVERY_WINDOW_DAYS} days: newer failures re-queued, older ones left alone`, async () => {
+      const DAY = 24 * 3600 * 1000;
+      const seedFailed = (leadgenId: string, ageMs: number) =>
+        prisma.metaMessage.create({
+          data: {
+            platform: 'META_LEADGEN', externalId: leadgenId, senderId: PAGE_ID, recipientId: 'FORM1', direction: 'INBOUND',
+            type: 'LEADGEN', content: `Meta Leadgen Event (${leadgenId})`, status: 'FAILED', errorCode: null,
+            errorMessage: 'Facebook Page access token has expired; client re-authorization required',
+            rawPayload: { leadgen_id: leadgenId, page_id: PAGE_ID, form_id: 'FORM1' },
+            createdAt: new Date(Date.now() - ageMs),
+          },
+        });
+      await seedFailed('LEAD_RECENT', 3 * DAY);
+      await seedFailed('LEAD_EDGE_IN', 14 * DAY - 60 * 60 * 1000); // 13 days 23 hours old
+      await seedFailed('LEAD_EDGE_OUT', 14 * DAY + 60 * 60 * 1000); // 14 days 1 hour old
+      await seedFailed('LEAD_OLD', 30 * DAY);
+      // A FAILED row whose lead was already imported earlier (e.g. by an older delivery) must not duplicate
+      await seedFailed('LEAD_A_REPLAY', 2 * DAY);
+      await prisma.metaProcessedEvent.create({ data: { eventId: 'leadgen:LEAD_A_REPLAY', eventType: 'LEADGEN' } });
+
+      const enquiriesBefore = await prisma.enquiry.count();
+      const count = await requeueFailedMetaLeadEvents();
+      assert.strictEqual(count, 3, 'only the three failures inside the window are re-queued');
+
+      await waitFor(async () => (await prisma.metaMessage.count({ where: { externalId: { in: ['LEAD_RECENT', 'LEAD_EDGE_IN'] }, status: 'DELIVERED' } })) === 2);
+      await waitFor(() => prisma.metaMessage.findFirst({ where: { externalId: 'LEAD_A_REPLAY', status: 'DUPLICATE' } }));
+
+      for (const id of ['LEAD_EDGE_OUT', 'LEAD_OLD']) {
+        const row = await prisma.metaMessage.findFirst({ where: { externalId: id } });
+        assert.strictEqual(row!.status, 'FAILED', `${id} stays FAILED`);
+        assert.strictEqual(row!.errorCode, null, `${id} is not queued`);
+        assert.strictEqual(row!.enquiryId, null);
+      }
+      assert.strictEqual(await prisma.enquiry.count(), enquiriesBefore + 2, 'exactly two new enquiries, no duplicate');
+      assert.strictEqual(await prisma.metaProcessedEvent.count({ where: { eventId: 'leadgen:LEAD_A_REPLAY' } }), 1);
+
+      // Running recovery again changes nothing and creates no duplicates
+      assert.strictEqual(await requeueFailedMetaLeadEvents(), 0);
+      await sleep(300);
+      assert.strictEqual(await prisma.enquiry.count(), enquiriesBefore + 2);
     });
 
     await test('OAuth token is exchanged for a long-lived token (fb_exchange_token)', async () => {

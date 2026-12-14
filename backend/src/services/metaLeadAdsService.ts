@@ -426,9 +426,13 @@ export async function recoverPendingMetaLeadEvents(): Promise<number> {
   return pending.length;
 }
 
+/** Only FAILED leadgen events received within this window are recovered; older ones are left as they are. */
+export const META_LEAD_RECOVERY_WINDOW_DAYS = 14;
+
 /**
  * Put META_LEADGEN records that exhausted their retries back in the queue (e.g. after the Facebook Page is
- * reconnected with a working token). Meta keeps leads retrievable for 90 days, so older rows are left alone.
+ * reconnected with a working token). Only records created within the last META_LEAD_RECOVERY_WINDOW_DAYS
+ * days are re-queued; older rows are left alone.
  * Duplicate-safe: processing skips any leadgen ID already recorded in MetaProcessedEvent.
  */
 export async function requeueFailedMetaLeadEvents(): Promise<number> {
@@ -437,7 +441,7 @@ export async function requeueFailedMetaLeadEvents(): Promise<number> {
       platform: 'META_LEADGEN',
       status: 'FAILED',
       errorCode: null,
-      createdAt: { gte: new Date(Date.now() - 89 * 24 * 3600 * 1000) },
+      createdAt: { gte: new Date(Date.now() - META_LEAD_RECOVERY_WINDOW_DAYS * 24 * 3600 * 1000) },
     },
     data: { status: 'RECEIVED', errorCode: `${META_LEAD_QUEUE_PREFIX}0` },
   });
