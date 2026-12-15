@@ -31,6 +31,7 @@ function spaFallbackPlugin(): Plugin {
         'packages',
         'destinations',
         'blog',
+        'privacy-policy',
       ]
 
       for (const route of routes) {
