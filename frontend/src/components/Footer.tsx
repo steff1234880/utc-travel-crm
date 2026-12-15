@@ -150,7 +150,7 @@ export default function Footer() {
           </div>
 
           <div className="flex items-center space-x-4">
-            <Link to="/terms" className="hover:text-white transition-colors">Privacy Policy</Link>
+            <Link to="/privacy-policy" className="hover:text-white transition-colors">Privacy Policy</Link>
             <span>•</span>
             <Link to="/terms" className="hover:text-white transition-colors">Terms & Conditions</Link>
             <span>•</span>

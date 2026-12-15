@@ -18,6 +18,7 @@ import DestinationDetail from './pages/public/DestinationDetail';
 import QuotationReview from './pages/public/QuotationReview';
 import Login from './pages/public/Login';
 import AdminSetup from './pages/public/AdminSetup';
+import PrivacyPolicy from './pages/public/PrivacyPolicy';
 
 import Dashboard from './pages/admin/Dashboard';
 import CEODashboard from './pages/admin/CEODashboard';
@@ -184,6 +185,7 @@ function App() {
               <Route path="destinations/:slug" element={<DestinationDetail />} />
               <Route path="blog" element={<BlogList />} />
               <Route path="blog/:slug" element={<BlogDetail />} />
+              <Route path="privacy-policy" element={<PrivacyPolicy />} />
             </Route>
 
             {/* Public Standalone Routes */}
