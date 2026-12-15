@@ -18,6 +18,7 @@ import hrmsRoutes from './routes/hrmsRoutes';
 import packageRoutes from './routes/packageRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import metaRoutes from './routes/metaRoutes';
+import leadAdsConnectorRoutes from './routes/leadAdsConnectorRoutes';
 import payrollRoutes from './routes/payrollRoutes';
 import dashboardRoutes from './routes/dashboardRoutes';
 import salesRoutes from './routes/salesRoutes';
@@ -83,6 +84,7 @@ app.use('/api/packages', packageRoutes);
 app.use('/packages', packageRoutes); // Route alias for public / direct frontend calls
 app.use('/api/settings', settingsRoutes);
 app.use('/api/meta', metaRoutes);
+app.use('/api/integrations/lead-ads', leadAdsConnectorRoutes);
 app.use('/api/upgrow/whatsapp', upgrowRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/crm/sales', salesRoutes);

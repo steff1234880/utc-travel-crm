@@ -153,9 +153,86 @@ export async function enqueueMetaLeadgenEvent(payload: MetaLeadgenPayload): Prom
 }
 
 /**
+ * Queue-row type for leads delivered by an approved third-party connector (Make, Zapier, Pabbly, LeadsBridge)
+ * through POST /api/integrations/lead-ads. Only rows created by that authenticated endpoint carry this type,
+ * so lead details stored in their payload are trusted; Meta webhook rows (type LEADGEN) are always re-fetched
+ * from the Graph API.
+ */
+export const CONNECTOR_LEADGEN_TYPE = 'LEADGEN_CONNECTOR';
+
+/** Lead details in the same shape the Graph API returns for GET /{leadgen-id}. */
+export interface ConnectorLeadDetails {
+  id: string;
+  created_time?: string;
+  platform?: string;
+  is_organic?: boolean;
+  page_id?: string;
+  page_name?: string;
+  form_id?: string;
+  form_name?: string;
+  ad_id?: string;
+  ad_name?: string;
+  adset_id?: string;
+  adset_name?: string;
+  campaign_id?: string;
+  campaign_name?: string;
+  field_data: Array<{ name: string; values: string[] }>;
+}
+
+/**
+ * Durably enqueue a lead received from an authenticated connector. It goes through the same processing as a
+ * Meta webhook lead (customer match, enquiry, sales lead, round-robin assignment, MetaProcessedEvent dedupe),
+ * so a lead that also arrives through the Meta webhook is only imported once.
+ */
+export async function enqueueConnectorLeadEvent(details: ConnectorLeadDetails): Promise<{ recordId: string; alreadyQueued: boolean }> {
+  const leadgenId = String(details.id || '').trim();
+  if (!leadgenId) {
+    throw new Error('Missing lead id in connector payload');
+  }
+  // Separate externalId namespace so a Meta webhook row for the same lead never blocks the connector row.
+  const externalId = `connector:${leadgenId}`;
+
+  const existing = await prisma.metaMessage.findFirst({
+    where: { platform: 'META_LEADGEN', externalId },
+    select: { id: true, status: true },
+  });
+  if (existing) {
+    logMetaLeadStep('CONNECTOR_LEAD_ALREADY_ENQUEUED', { leadgenId, recordId: existing.id, status: existing.status });
+    return { recordId: existing.id, alreadyQueued: true };
+  }
+
+  const payload = {
+    leadgen_id: leadgenId,
+    page_id: details.page_id,
+    form_id: details.form_id,
+    ad_id: details.ad_id,
+    created_time: details.created_time,
+    connector_details: details,
+  };
+
+  const record = await prisma.metaMessage.create({
+    data: {
+      platform: 'META_LEADGEN',
+      externalId,
+      senderId: details.page_id || 'META_PAGE',
+      recipientId: details.form_id || 'META_FORM',
+      direction: 'INBOUND',
+      type: CONNECTOR_LEADGEN_TYPE,
+      content: `Connector Lead Event (${leadgenId})`,
+      status: 'RECEIVED',
+      errorCode: `${META_LEAD_QUEUE_PREFIX}0`,
+      rawPayload: payload as any,
+    },
+  });
+
+  logMetaLeadStep('CONNECTOR_LEAD_ENQUEUED', { leadgenId, recordId: record.id, pageId: details.page_id, formId: details.form_id });
+  return { recordId: record.id, alreadyQueued: false };
+}
+
+/**
  * Claim a queued or expired-lease META_LEADGEN record atomically.
  */
-async function claimMetaLeadRecord(recordId: string): Promise<{ leaseTag: string; attempt: number; rawPayload: any } | null> {
+async function claimMetaLeadRecord(recordId: string): Promise<{ leaseTag: string; attempt: number; rawPayload: any; type: string } | null> {
   const row = await prisma.metaMessage.findUnique({ where: { id: recordId } });
   if (!row || row.platform !== 'META_LEADGEN' || !row.errorCode) return null;
 
@@ -180,7 +257,7 @@ async function claimMetaLeadRecord(recordId: string): Promise<{ leaseTag: string
   });
 
   if (claimed.count === 0) return null;
-  return { leaseTag, attempt: nextAttempt, rawPayload: row.rawPayload };
+  return { leaseTag, attempt: nextAttempt, rawPayload: row.rawPayload, type: row.type };
 }
 
 /**
@@ -191,14 +268,18 @@ export async function processMetaLeadRecord(recordId: string): Promise<void> {
   const claimed = await claimMetaLeadRecord(recordId);
   if (!claimed) return;
 
-  const { leaseTag, attempt, rawPayload } = claimed;
-  const payload = (rawPayload || {}) as MetaLeadgenPayload;
+  const { leaseTag, attempt, rawPayload, type } = claimed;
+  const payload = (rawPayload || {}) as MetaLeadgenPayload & { connector_details?: ConnectorLeadDetails };
   const leadgenId = String(payload.leadgen_id || '').trim();
+  const fromConnector = type === CONNECTOR_LEADGEN_TYPE && !!payload.connector_details;
 
-  logMetaLeadStep('PROCESSING_STARTED', { recordId, leadgenId, attempt });
+  logMetaLeadStep('PROCESSING_STARTED', { recordId, leadgenId, attempt, via: fromConnector ? 'connector' : 'graph' });
 
   try {
-    const details = await fetchFullMetaLeadDetails(leadgenId, payload.page_id);
+    // Connector rows already carry the lead details (authenticated at the endpoint); webhook rows are fetched.
+    const details = fromConnector
+      ? payload.connector_details
+      : await fetchFullMetaLeadDetails(leadgenId, payload.page_id);
 
     // Detect platform: Meta Graph API returns 'ig' for Instagram, 'fb' (or omitted) for Facebook
     const rawPlatform = String(details?.platform || '').toLowerCase();
