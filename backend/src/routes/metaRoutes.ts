@@ -18,7 +18,8 @@ import {
   simulateMetaLeadController,
   retryFacebookLeadgenSubscriptionController,
 } from '../controllers/metaController';
-import { authenticate, requireModuleAccess } from '../middleware/authMiddleware';
+import { runMetaLeadBackfillController } from '../controllers/metaLeadBackfillController';
+import { authenticate, authorizeRole, requireModuleAccess } from '../middleware/authMiddleware';
 
 const router = Router();
 
@@ -43,6 +44,8 @@ router.post('/oauth/callback', authenticate, requireModuleAccess('System Setting
 router.post('/connect', authenticate, requireModuleAccess('System Settings'), connectAccountController);
 router.post('/disconnect', authenticate, requireModuleAccess('System Settings'), disconnectAccountController);
 router.post('/facebook/leadgen-subscription/retry', authenticate, requireModuleAccess('System Settings'), retryFacebookLeadgenSubscriptionController);
+// Historical Lead Ads backfill: admins only (Super Admin / CEO / Admin). Dry run unless dryRun === false.
+router.post('/leads/backfill', authenticate, authorizeRole(['ADMIN']), runMetaLeadBackfillController);
 
 // ==========================================
 // 4. WhatsApp & Omni Messaging (Enquiries / Sales CRM)

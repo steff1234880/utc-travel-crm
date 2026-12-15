@@ -29,6 +29,8 @@ export interface MetaLeadgenPayload {
   ad_id?: string;
   adgroup_id?: string;
   created_time?: number | string;
+  /** Set when the event was queued by the admin historical backfill rather than a live webhook. */
+  backfill?: boolean;
 }
 
 function logMetaLeadStep(step: string, meta: Record<string, any>): void {
@@ -250,6 +252,8 @@ export async function processMetaLeadRecord(recordId: string): Promise<void> {
 
     const campaignName = details?.campaign_name || '';
     const campaignId = details?.campaign_id || '';
+    const adsetName = details?.adset_name || '';
+    const adsetId = details?.adset_id || payload.adgroup_id || '';
     const adName = details?.ad_name || '';
     const adId = details?.ad_id || payload.ad_id || '';
     const formName = details?.form_name || '';
@@ -263,12 +267,15 @@ export async function processMetaLeadRecord(recordId: string): Promise<void> {
       `Meta Lead ID: ${leadgenId}`,
       campaignName ? `Campaign: ${campaignName}` : null,
       campaignId ? `Campaign ID: ${campaignId}` : null,
+      adsetName ? `Ad Set: ${adsetName}` : null,
+      adsetId ? `Ad Set ID: ${adsetId}` : null,
       adName ? `Ad: ${adName}` : null,
       adId ? `Ad ID: ${adId}` : null,
       formName ? `Form: ${formName}` : null,
       formId ? `Form ID: ${formId}` : null,
       pageName ? `Page: ${pageName}` : (pageId ? `Page ID: ${pageId}` : null),
       `Lead Created: ${createdTime}`,
+      payload.backfill ? `Imported by historical backfill: ${new Date().toISOString()}` : null,
       customMessage ? `Form Answers: ${customMessage}` : null,
     ].filter(Boolean).join('\n');
 
