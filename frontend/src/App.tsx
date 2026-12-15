@@ -185,7 +185,6 @@ function App() {
               <Route path="destinations/:slug" element={<DestinationDetail />} />
               <Route path="blog" element={<BlogList />} />
               <Route path="blog/:slug" element={<BlogDetail />} />
-              <Route path="privacy-policy" element={<PrivacyPolicy />} />
             </Route>
 
             {/* Public Standalone Routes */}
@@ -194,6 +193,7 @@ function App() {
             <Route path="/crm/login" element={<Navigate to="/login" replace />} />
             <Route path="/setup-admin" element={<AdminSetup />} />
             <Route path="/quote/:id" element={<QuotationReview />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
 
             {/* Admin Routes — top-level auth guard: any unauthenticated direct URL → /login */}
             <Route path="/admin" element={<ProtectedRoute><AdminLayout /></ProtectedRoute>}>

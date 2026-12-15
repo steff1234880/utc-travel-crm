@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ShieldCheck, Mail, Phone, MessageCircle, MapPin } from 'lucide-react';
 import api from '../../services/api';
+import Navbar from '../../components/Navbar';
+import Footer from '../../components/Footer';
+import WhatsAppButton from '../../components/WhatsAppButton';
 
 const COMPANY_NAME = 'Universal Travel Company (UTC)';
 const LAST_UPDATED = '15 December 2026';
@@ -72,7 +75,9 @@ export default function PrivacyPolicy() {
   const whatsappLink = whatsapp ? `https://wa.me/${whatsapp.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}` : '';
 
   return (
-    <div className="bg-slate-50 py-14 sm:py-20">
+    <div className="min-h-screen flex flex-col font-sans bg-slate-50 text-slate-900">
+      <Navbar />
+      <main className="flex-1 bg-slate-50 pt-28 pb-14 sm:pt-32 sm:pb-20">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <header className="max-w-3xl mb-10 sm:mb-14">
           <div className="inline-flex items-center gap-2 text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-full px-3 py-1 text-xs font-semibold mb-5">
@@ -291,6 +296,9 @@ export default function PrivacyPolicy() {
           </article>
         </div>
       </div>
+      </main>
+      <Footer />
+      <WhatsAppButton />
     </div>
   );
 }
