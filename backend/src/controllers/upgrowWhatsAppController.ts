@@ -5,7 +5,7 @@ import { assignLeadAutomatically } from '../services/leadAssignmentService';
 import { resolveDefaultPipelineStageId } from '../services/pipelineStageService';
 import { generateUniqueEnquiryReference } from '../services/enquiryReferenceService';
 import { extractWhatsAppAttribution, formatAttributionNotes } from '../services/whatsappAttributionService';
-import { sendUpgrowWhatsAppMessage, getUpgrowApiKey } from '../services/upgrowWhatsAppService';
+import { sendUpgrowWhatsAppMessage, getUpgrowApiKey, isUpgrowWhatsAppEnabled } from '../services/upgrowWhatsAppService';
 import {
   checkAndRecordProcessedEvent,
   isEventAlreadyProcessed,
@@ -30,7 +30,8 @@ export async function verifyUpgrowWebhookController(req: Request, res: Response)
 
     // Default friendly acknowledgment for webhook setup checkers
     res.status(200).json({
-      status: 'UPGROW_WEBHOOK_READY',
+      status: isUpgrowWhatsAppEnabled() ? 'UPGROW_WEBHOOK_READY' : 'UPGROW_DISABLED',
+      enabled: isUpgrowWhatsAppEnabled(),
       service: 'UTC Travel CRM WhatsApp Gateway',
       time: new Date().toISOString(),
     });
@@ -767,6 +768,13 @@ export async function handleUpgrowWebhookController(req: Request, res: Response)
   const receivedAt = new Date();
   const body = req.body;
 
+  // Integration switched OFF: acknowledge so UpGrow does not retry, but store and process nothing.
+  if (!isUpgrowWhatsAppEnabled()) {
+    console.log(`[Upgrow Webhook] Ignored at ${receivedAt.toISOString()}: integration is disabled.`);
+    res.status(200).json({ received: true, processed: false, status: 'UPGROW_DISABLED' });
+    return;
+  }
+
   // Validate basic JSON payload structure
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     logWebhookStep('RAW_PAYLOAD_SAVE_FAILED', {
@@ -991,6 +999,9 @@ export async function claimUpgrowWebhookRecord(
  * sweeper, or several instances concurrently. Returns true if this call performed the processing.
  */
 export async function processUpgrowWebhookRecord(recordId: string): Promise<boolean> {
+  // While disabled, leave queued rows exactly as they are (no claim, no status change).
+  if (!isUpgrowWhatsAppEnabled()) return false;
+
   const claim = await claimUpgrowWebhookRecord(recordId);
   if (!claim) return false;
 
@@ -1052,6 +1063,10 @@ let recoveryRunning = false;
 /** Starts the background recovery sweeper (runs once shortly after startup, then periodically). */
 export function startUpgrowWebhookRecovery(): void {
   if (recoveryTimer) return;
+  if (!isUpgrowWhatsAppEnabled()) {
+    console.log('[Upgrow Webhook] Recovery sweeper not started: integration is disabled (UPGROW_WHATSAPP_ENABLED != true).');
+    return;
+  }
   const tick = async () => {
     if (recoveryRunning) return;
     recoveryRunning = true;
@@ -1697,6 +1712,7 @@ export async function getUpgrowStatusController(_req: Request, res: Response): P
     success: true,
     data: {
       provider: 'Upgrow Sales Flow / UpGrow Connect',
+      enabled: isUpgrowWhatsAppEnabled(),
       isConfigured: apiKeyConfigured,
       apiBase: 'https://wa.upgrowsalesflow.com/api/v1/',
       messageEndpoint: 'https://wa.upgrowsalesflow.com/api/v1/messages.php',
