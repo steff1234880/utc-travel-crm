@@ -5,6 +5,18 @@ const UPGROW_API_BASE = process.env.UPGROW_WHATSAPP_API_BASE || 'https://wa.upgr
 const UPGROW_MESSAGES_ENDPOINT = process.env.UPGROW_WHATSAPP_MESSAGES_ENDPOINT || `${UPGROW_API_BASE}/messages.php`;
 
 /**
+ * Master on/off switch for the UpGrow WhatsApp integration.
+ * OFF by default: UpGrow only runs when UPGROW_WHATSAPP_ENABLED is explicitly set to "true".
+ * While OFF, no outbound messages are sent and inbound webhooks are not stored or processed.
+ * Credentials, webhook config and existing message history are left untouched.
+ */
+export function isUpgrowWhatsAppEnabled(): boolean {
+  return (process.env.UPGROW_WHATSAPP_ENABLED || '').trim().toLowerCase() === 'true';
+}
+
+export const UPGROW_DISABLED_MESSAGE = 'UpGrow WhatsApp integration is currently disabled.';
+
+/**
  * Get the securely configured Upgrow WhatsApp API Key from environment variables.
  * Never exposed to frontend or logged.
  */
@@ -31,6 +43,11 @@ export async function sendUpgrowWhatsAppMessage(options: {
   status: string;
   error?: string;
 }> {
+  if (!isUpgrowWhatsAppEnabled()) {
+    console.warn('[Upgrow WhatsApp] Outbound send blocked: integration is disabled (UPGROW_WHATSAPP_ENABLED != true).');
+    return { success: false, status: 'DISABLED', error: UPGROW_DISABLED_MESSAGE };
+  }
+
   const apiKey = getUpgrowApiKey();
   const recipient = options.to.replace(/\D/g, '');
   const messageBody = options.text || options.message || '';
