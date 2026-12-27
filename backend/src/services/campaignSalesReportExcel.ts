@@ -13,6 +13,7 @@ const MONEY = '#,##0.00';
 const INT = '#,##0';
 const PERCENT = '0.0"%"';
 const DATE = 'dd mmm yyyy';
+const CUSTOMER_SHEET = 'Customer Details';
 
 /**
  * Customer and campaign text is untrusted: a value starting with = + - @ (or a control character) could run as a
@@ -78,6 +79,33 @@ export async function renderCampaignSalesReportExcel(report: CampaignSalesReport
   book.creator = 'UTC Travel CRM';
   book.created = report.generatedAt;
 
+  // ---- One line per record. First sheet, so the file opens on the customers.
+  const details: Column<CampaignReportRow>[] = [
+    { header: 'Enquiry / Lead Reference', width: 25, value: (r) => text(r.reference), total: 'Total (excluding cancelled)' },
+    { header: 'Enquiry Date', width: 13, format: DATE, value: (r) => istDate(r.enquiryDate) },
+    { header: 'Customer Name', width: 24, value: (r) => text(r.customerName) },
+    { header: 'Phone Number', width: 18, value: (r) => text(r.phone) },
+    { header: 'Campaign Name', width: 30, value: (r) => text(r.campaign) },
+    { header: 'Lead Source', width: 20, value: (r) => text(r.leadSource) },
+    { header: 'Sales Executive', width: 21, value: (r) => text(r.executive) },
+    { header: 'Sales Manager', width: 21, value: (r) => text(r.manager) },
+    { header: 'Lead Status', width: 16, value: (r) => text(r.leadStatus) },
+    { header: 'Conversion Status', width: 15, value: conversionText },
+    { header: 'Booking Details', width: 26, value: (r) => (r.booking ? excelSafe(r.booking.ref) : excelSafe(noBookingText(r))) },
+    { header: 'Booking Status', width: 13, value: (r) => (r.booking ? (r.booking.cancelled ? 'Cancelled' : 'Confirmed') : null) },
+    { header: 'Booking Date', width: 13, format: DATE, value: (r) => (r.booking ? istDate(r.booking.date) : null) },
+    { header: 'Quotation Number', width: 20, value: (r) => (r.booking ? excelSafe(r.booking.quotationNumber) : null) },
+    { header: 'Destination / Package', width: 26, value: (r) => text(r.destination) },
+    { header: 'Travel Date', width: 16, value: (r) => (r.booking ? text(r.booking.travelDate) : null) },
+    { header: 'Currency', width: 10, value: (r) => (r.booking ? excelSafe(r.booking.currency) : null) },
+    { header: 'Booking Amount', width: 17, format: MONEY, value: (r) => r.bookingAmount, total: t.salesValue },
+    { header: 'Amount Collected', width: 17, format: MONEY, value: (r) => r.collected, total: t.collected },
+    { header: 'Amount Pending', width: 17, format: MONEY, value: (r) => r.balance, total: t.pending },
+    { header: 'Payment Details', width: 46, value: (r) => excelSafe(paymentLines(r).join('\n')) },
+    { header: 'Payment Status', width: 18, value: (r) => text(r.paymentStatus) },
+  ];
+  addTable(book, CUSTOMER_SHEET, details, report.rows);
+
   // ---- Summary
   const summary = book.addWorksheet('Summary', { pageSetup: { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   summary.columns = [{ width: 36 }, { width: 60 }];
@@ -113,7 +141,7 @@ export async function renderCampaignSalesReportExcel(report: CampaignSalesReport
   line(`Payments collected${unit}`, t.collected, MONEY);
   line(`Payments pending${unit}`, t.pending, MONEY);
   line(`Cancelled booking value${unit}`, t.cancelledValue, MONEY);
-  line('Records in Sales Details', report.rows.length, INT);
+  line(`Records in ${CUSTOMER_SHEET}`, report.rows.length, INT);
   summary.addRow([]);
   section('Notes');
   for (const note of [...(report.currency === 'MIXED' ? [MIXED_CURRENCY_NOTE] : []), ...REPORT_NOTES]) {
@@ -155,33 +183,6 @@ export async function renderCampaignSalesReportExcel(report: CampaignSalesReport
     { header: `Collected${unit}`, width: 18, format: MONEY, value: (r) => r.collected, total: t.collected },
     { header: `Pending${unit}`, width: 18, format: MONEY, value: (r) => r.pending, total: t.pending },
   ], people, 2);
-
-  // ---- One line per record
-  const details: Column<CampaignReportRow>[] = [
-    { header: 'Enquiry / Lead Reference', width: 25, value: (r) => text(r.reference), total: 'Total (excluding cancelled)' },
-    { header: 'Enquiry Date', width: 13, format: DATE, value: (r) => istDate(r.enquiryDate) },
-    { header: 'Customer Name', width: 24, value: (r) => text(r.customerName) },
-    { header: 'Phone Number', width: 18, value: (r) => text(r.phone) },
-    { header: 'Campaign Name', width: 30, value: (r) => text(r.campaign) },
-    { header: 'Lead Source', width: 20, value: (r) => text(r.leadSource) },
-    { header: 'Sales Executive', width: 21, value: (r) => text(r.executive) },
-    { header: 'Sales Manager', width: 21, value: (r) => text(r.manager) },
-    { header: 'Lead Status', width: 16, value: (r) => text(r.leadStatus) },
-    { header: 'Conversion Status', width: 15, value: conversionText },
-    { header: 'Booking Details', width: 26, value: (r) => (r.booking ? excelSafe(r.booking.ref) : excelSafe(noBookingText(r))) },
-    { header: 'Booking Status', width: 13, value: (r) => (r.booking ? (r.booking.cancelled ? 'Cancelled' : 'Confirmed') : null) },
-    { header: 'Booking Date', width: 13, format: DATE, value: (r) => (r.booking ? istDate(r.booking.date) : null) },
-    { header: 'Quotation Number', width: 20, value: (r) => (r.booking ? excelSafe(r.booking.quotationNumber) : null) },
-    { header: 'Destination / Package', width: 26, value: (r) => text(r.destination) },
-    { header: 'Travel Date', width: 16, value: (r) => (r.booking ? text(r.booking.travelDate) : null) },
-    { header: 'Currency', width: 10, value: (r) => (r.booking ? excelSafe(r.booking.currency) : null) },
-    { header: 'Booking Amount', width: 17, format: MONEY, value: (r) => r.bookingAmount, total: t.salesValue },
-    { header: 'Amount Collected', width: 17, format: MONEY, value: (r) => r.collected, total: t.collected },
-    { header: 'Amount Pending', width: 17, format: MONEY, value: (r) => r.balance, total: t.pending },
-    { header: 'Payment Details', width: 46, value: (r) => excelSafe(paymentLines(r).join('\n')) },
-    { header: 'Payment Status', width: 18, value: (r) => text(r.paymentStatus) },
-  ];
-  addTable(book, 'Sales Details', details, report.rows);
 
   return Buffer.from(await book.xlsx.writeBuffer());
 }

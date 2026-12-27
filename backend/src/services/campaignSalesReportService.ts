@@ -6,6 +6,8 @@
  *   - Enquiries and leads count when created in the period; bookings count when created in the period
  *   - Sales value / collected / pending cover non-cancelled bookings created in the period
  *   - Dates are IST calendar days
+ * One difference: a lead counts as converted only when it has a booking. A lead marked Won without one is
+ * "Not Converted" here; its lead status still shows Won.
  *
  * Records: every enquiry and lead created in the period, plus older leads whose booking was created in the period.
  * A lead with several bookings in the period has one record per booking.
@@ -18,7 +20,7 @@ import prisma from '../utils/prisma';
 import { CONNECTOR_LEADGEN_TYPE } from './metaLeadAdsService';
 import {
   PerformanceRow, PersonRef, REPORT_TIME_ZONE, ReportRange,
-  chunk, customerName, emptyPerf, finalizePerf, isCancelledStatus, isWonStage, personName, personSelect, round2,
+  chunk, customerName, emptyPerf, finalizePerf, isCancelledStatus, personName, personSelect, round2,
 } from './salesReportService';
 
 export const NOT_AVAILABLE = 'Not available';
@@ -39,11 +41,20 @@ const campaignKey = (name: string | null) => (name ? name.toLowerCase() : NO_CAM
 
 interface MetaRow { type: string; externalId: string | null; rawPayload: unknown }
 
-/** Campaign held by a META_LEADGEN row. `connector_details` is only trusted on rows made by the connector endpoint. */
-function campaignFromMetaRow(row: MetaRow): string | null {
+/** Lead details held by a META_LEADGEN row. `connector_details` is only trusted on rows made by the connector endpoint. */
+function metaRowDetails(row: MetaRow): any {
   const payload = (row.rawPayload || {}) as any;
-  const details = row.type === CONNECTOR_LEADGEN_TYPE ? payload.connector_details : payload.graph_details;
-  return cleanName(details?.campaign_name) || (cleanName(details?.campaign_id) ? `Campaign #${cleanName(details.campaign_id)}` : null);
+  return row.type === CONNECTOR_LEADGEN_TYPE ? payload.connector_details : payload.graph_details;
+}
+
+const campaignIdFromMetaRow = (row: MetaRow): string | null => cleanName(metaRowDetails(row)?.campaign_id);
+
+/** Label of a campaign that is only known by its ID. */
+const idLabel = (id: string) => `Campaign #${id}`;
+
+function campaignFromMetaRow(row: MetaRow): string | null {
+  const id = campaignIdFromMetaRow(row);
+  return cleanName(metaRowDetails(row)?.campaign_name) || (id ? idLabel(id) : null);
 }
 
 export interface CampaignInput {
@@ -74,6 +85,25 @@ export function deriveCampaign(input: CampaignInput): string | null {
   if (tagged) return tagged;
   // 4. WhatsApp ad attribution, kept in the lead requirements
   return cleanName(/^Meta Campaign Attribution: (.+)$/m.exec(input.requirementNotes || '')?.[1]);
+}
+
+/**
+ * Meta campaign ID stored with a lead. Leads of one campaign can carry different names (renamed campaign, shortened
+ * WhatsApp name) or only the ID, so the ID is what ties them together. Same trusted places as deriveCampaign.
+ */
+export function deriveCampaignId(input: CampaignInput): { id: string; fromLeadForm: boolean } | null {
+  for (const row of input.metaRows || []) {
+    const id = campaignIdFromMetaRow(row);
+    if (id) return { id, fromLeadForm: true };
+  }
+  const message = input.message || '';
+  if (/^Meta Lead ID: /m.test(message)) {
+    const id = cleanName(/^Campaign ID: (.+)$/m.exec(message.split(/^Form Answers: /m)[0])?.[1]);
+    if (id) return { id, fromLeadForm: true };
+  }
+  const notes = input.requirementNotes || '';
+  const id = /^Meta Campaign Attribution: /.test(notes) ? cleanName(/^Campaign ID: (.+)$/m.exec(notes)?.[1]) : null;
+  return id ? { id, fromLeadForm: false } : null;
 }
 
 export type CampaignFilter = { kind: 'ALL' } | { kind: 'ONE'; key: string; label: string };
@@ -227,14 +257,14 @@ async function loadPayments(quotations: QuotationRecord[]): Promise<Map<string, 
  * Campaigns for webhook leads imported before the full lead was stored: the same Meta lead may also have arrived
  * through the connector, whose copy is not linked to the enquiry.
  */
-async function loadConnectorCampaigns(enquiries: EnquiryRecord[]): Promise<Map<string, string>> {
+async function loadConnectorCampaigns(enquiries: EnquiryRecord[]): Promise<Map<string, { name: string; id: string | null }>> {
   const enquiryByExternalId = new Map<string, string>();
   for (const e of enquiries) {
     for (const m of e.metaMessages) {
       if (m.type !== CONNECTOR_LEADGEN_TYPE && m.externalId) enquiryByExternalId.set(`connector:${m.externalId}`, e.id);
     }
   }
-  const result = new Map<string, string>();
+  const result = new Map<string, { name: string; id: string | null }>();
   for (const ids of chunk([...enquiryByExternalId.keys()])) {
     const copies = await prisma.metaMessage.findMany({
       where: { platform: 'META_LEADGEN', type: CONNECTOR_LEADGEN_TYPE, externalId: { in: ids } },
@@ -242,7 +272,7 @@ async function loadConnectorCampaigns(enquiries: EnquiryRecord[]): Promise<Map<s
     });
     for (const copy of copies) {
       const name = campaignFromMetaRow(copy);
-      if (name) result.set(enquiryByExternalId.get(copy.externalId!)!, name);
+      if (name) result.set(enquiryByExternalId.get(copy.externalId!)!, { name, id: campaignIdFromMetaRow(copy) });
     }
   }
   return result;
@@ -275,21 +305,43 @@ export async function buildCampaignSalesReport(range: ReportRange, filter: Campa
   ]);
 
   // ---- Campaign of each record, then the campaign filter
-  const campaignOf = (enquiry: EnquiryRecord | null, lead?: LeadRecord) =>
-    deriveCampaign({ source: enquiry?.source, message: enquiry?.message, metaRows: enquiry?.metaMessages, requirementNotes: lead?.requirements?.notes }) ||
-    (lead ? deriveCampaign({ source: lead.source }) : null);
+  type CampaignId = ReturnType<typeof deriveCampaignId>;
+  const campaignOf = (enquiry: EnquiryRecord | null, lead?: LeadRecord): { campaign: string | null; campaignId: CampaignId } => {
+    const input = { source: enquiry?.source, message: enquiry?.message, metaRows: enquiry?.metaMessages, requirementNotes: lead?.requirements?.notes };
+    return { campaign: deriveCampaign(input) || (lead ? deriveCampaign({ source: lead.source }) : null), campaignId: deriveCampaignId(input) };
+  };
 
-  type Tagged = { campaign: string | null; enquiry: EnquiryRecord | null; lead: LeadRecord | null; looseExec: PersonRef | null };
+  type Tagged = { campaign: string | null; campaignId: CampaignId; enquiry: EnquiryRecord | null; lead: LeadRecord | null; looseExec: PersonRef | null };
   const tagged: Tagged[] = [
-    ...allLeads.map((lead) => ({ campaign: campaignOf(lead.enquiry, lead), enquiry: lead.enquiry, lead, looseExec: null })),
-    ...allLooseEnquiries.map((e) => ({ campaign: campaignOf(e), enquiry: e as EnquiryRecord, lead: null, looseExec: (e.assignments[0]?.employee as PersonRef) || null })),
+    ...allLeads.map((lead) => ({ ...campaignOf(lead.enquiry, lead), enquiry: lead.enquiry, lead, looseExec: null })),
+    ...allLooseEnquiries.map((e) => ({ ...campaignOf(e), enquiry: e as EnquiryRecord, lead: null, looseExec: (e.assignments[0]?.employee as PersonRef) || null })),
   ];
   const missing = tagged.filter((t) => !t.campaign && t.enquiry);
   const connectorCampaigns = await loadConnectorCampaigns(missing.map((t) => t.enquiry!));
-  for (const t of missing) t.campaign = connectorCampaigns.get(t.enquiry!.id) || null;
+  for (const t of missing) {
+    const copy = connectorCampaigns.get(t.enquiry!.id);
+    if (!copy) continue;
+    t.campaign = copy.name;
+    t.campaignId = copy.id ? { id: copy.id, fromLeadForm: true } : null;
+  }
 
   const dateOf = (t: Tagged) => t.enquiry?.createdAt || t.lead!.createdAt;
   tagged.sort((a, b) => dateOf(a).getTime() - dateOf(b).getTime());
+
+  // Leads with the same Meta campaign ID belong together: all of them get the newest name stored for that ID,
+  // preferring the full name from a lead form over the shortened one from WhatsApp.
+  const nameOfId = new Map<string, { name: string; fromLeadForm: boolean }>();
+  const currentName = new Map<string, string>(); // replaced name -> name now used, so a filter with the old name still works
+  for (const { campaign, campaignId } of tagged) {
+    if (!campaign || !campaignId || campaign === idLabel(campaignId.id)) continue;
+    if (campaignId.fromLeadForm || !nameOfId.get(campaignId.id)?.fromLeadForm) nameOfId.set(campaignId.id, { name: campaign, fromLeadForm: campaignId.fromLeadForm });
+  }
+  for (const t of tagged) {
+    const known = t.campaignId && nameOfId.get(t.campaignId.id)?.name;
+    if (!known || known === t.campaign) continue;
+    if (t.campaign) currentName.set(campaignKey(t.campaign), known);
+    t.campaign = known;
+  }
 
   // The same campaign may be stored with different capitals: the first spelling is used for all of them
   const labels = new Map<string, string>();
@@ -298,7 +350,9 @@ export async function buildCampaignSalesReport(range: ReportRange, filter: Campa
     .map(([key, label]) => ({ value: key === NO_CAMPAIGN ? NO_CAMPAIGN : label, label }))
     .sort((a, b) => Number(a.value === NO_CAMPAIGN) - Number(b.value === NO_CAMPAIGN) || a.label.localeCompare(b.label));
 
-  const selected = filter.kind === 'ALL' ? tagged : tagged.filter((t) => campaignKey(t.campaign) === filter.key);
+  const newName = filter.kind === 'ONE' && !labels.has(filter.key) ? currentName.get(filter.key) : undefined;
+  const selectedKey = filter.kind === 'ALL' ? '' : newName ? campaignKey(newName) : filter.key;
+  const selected = filter.kind === 'ALL' ? tagged : tagged.filter((t) => campaignKey(t.campaign) === selectedKey);
 
   // ---- Payments of the bookings in the period, and of leads that have no booking yet (advance payments)
   const payments = await loadPayments(
@@ -348,7 +402,7 @@ export async function buildCampaignSalesReport(range: ReportRange, filter: Campa
       .filter((q) => q.bookingPrep)
       .sort((a, b) => a.bookingPrep!.createdAt.getTime() - b.bookingPrep!.createdAt.getTime());
     const inPeriod = booked.filter((q) => isInRange(q.bookingPrep!.createdAt));
-    const converted = !!lead && (lead.status === 'WON' || isWonStage(lead.pipelineStage?.name) || booked.length > 0);
+    const converted = booked.length > 0;
 
     if (enquiry && isInRange(enquiry.createdAt)) campaign.enquiries++;
     if (lead && isActiveLead(lead) && isInRange(lead.createdAt)) {
@@ -373,7 +427,7 @@ export async function buildCampaignSalesReport(range: ReportRange, filter: Campa
       leadSource: enquiry?.source || lead?.source || null,
       executive: personName(exec),
       manager: exec?.reportingManager ? personName(exec.reportingManager) : null,
-      leadStatus: lead ? (isActiveLead(lead) && lead.pipelineStage?.name) || lead.status : enquiry!.status,
+      leadStatus: lead ? (lead.status === 'WON' ? 'Won' : (isActiveLead(lead) && lead.pipelineStage?.name) || lead.status) : enquiry!.status,
       converted,
     };
 
@@ -456,7 +510,7 @@ export async function buildCampaignSalesReport(range: ReportRange, filter: Campa
   return {
     range,
     filter,
-    campaignLabel: filter.kind === 'ALL' ? ALL_CAMPAIGNS_LABEL : labels.get(filter.key) || filter.label,
+    campaignLabel: filter.kind === 'ALL' ? ALL_CAMPAIGNS_LABEL : labels.get(selectedKey) || filter.label,
     generatedAt: new Date(),
     currency: currencies.size === 1 ? [...currencies][0] : currencies.size === 0 ? 'INR' : 'MIXED',
     availableCampaigns,
@@ -484,12 +538,12 @@ export function noBookingText(row: CampaignReportRow): string {
   return row.bookedOutsidePeriod ? `Booked outside this period: ${row.bookedOutsidePeriod.ref} (${formatDay(row.bookedOutsidePeriod.date)})` : 'No booking';
 }
 
-export const conversionText = (row: CampaignReportRow) => (row.converted ? 'Converted' : 'Not converted');
+export const conversionText = (row: CampaignReportRow) => (row.converted ? 'Converted' : 'Not Converted');
 
 export const MIXED_CURRENCY_NOTE = 'Bookings in this report use more than one currency. Totals add the amounts without converting them.';
 export const REPORT_NOTES = [
   'Enquiries, leads and bookings are counted when created in the period (IST). Bookings from earlier leads are included with their original enquiry date.',
-  'A lead is converted when it is Won or has a booking. Sales value, collected and pending amounts cover bookings that are not cancelled.',
+  'A lead is converted when it has a booking; every lead without a booking is Not Converted. Sales value, collected and pending amounts cover bookings that are not cancelled.',
   'Collected = completed payments linked to the booking or its quotation, less completed refunds.',
   `"${NO_CAMPAIGN_LABEL}" means the CRM has no campaign stored for the lead.`,
 ];
