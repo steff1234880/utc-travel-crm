@@ -18,7 +18,7 @@ import {
  */
 export const MIN_SECRET_LENGTH = 32;
 const MAX_FIELDS = 60;
-const MAX_VALUE_LENGTH = 2000;
+const MAX_QUESTION_LENGTH = 1000;
 
 function configuredSecret(): string | null {
   const s = (process.env.LEAD_ADS_CONNECTOR_SECRET || '').trim();
@@ -41,10 +41,11 @@ function secretMatches(given: string, expected: string): boolean {
 
 const idLike = z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().max(300));
 const optionalText = idLike.optional();
+const scalarAnswer = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+// Answers are kept in full (request size is bounded by the JSON body limit); null / blank means "not answered".
 const fieldValue = z
-  .union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number()]))])
-  .transform((v) => (Array.isArray(v) ? v.map((x) => String(x)) : [String(v)]))
-  .transform((arr) => arr.map((x) => x.trim().slice(0, MAX_VALUE_LENGTH)).filter(Boolean));
+  .union([scalarAnswer, z.array(scalarAnswer)])
+  .transform((v) => (Array.isArray(v) ? v : [v]).map((x) => (x === null ? '' : String(x).trim())).filter(Boolean));
 
 const connectorLeadSchema = z
   .object({
@@ -68,7 +69,7 @@ const connectorLeadSchema = z
     field_data: z
       .array(
         z.object({
-          name: z.string().min(1).max(200),
+          name: z.string().min(1).max(MAX_QUESTION_LENGTH),
           values: fieldValue.optional(),
           value: fieldValue.optional(),
         })
@@ -76,7 +77,7 @@ const connectorLeadSchema = z
       .max(MAX_FIELDS)
       .optional(),
     // Flat shape that connectors often produce when fields are mapped one by one: { full_name: "...", ... }
-    fields: z.record(z.string().min(1).max(200), fieldValue).optional(),
+    fields: z.record(z.string().min(1).max(MAX_QUESTION_LENGTH), fieldValue).optional(),
   })
   .refine((b) => !!(b.id || b.leadgen_id || b.lead_id), { message: 'Lead id is required (id, leadgen_id or lead_id)', path: ['id'] });
 
@@ -99,11 +100,13 @@ function normalizeCreatedTime(raw?: string | number): string | undefined {
 export function toConnectorLeadDetails(body: ConnectorLeadBody): ConnectorLeadDetails {
   const fieldData: ConnectorLeadDetails['field_data'] = [];
   for (const f of body.field_data || []) {
-    const values = f.values ?? f.value ?? [];
-    if (values.length) fieldData.push({ name: f.name, values });
+    // Unanswered questions are kept (empty values) so the stored form is complete.
+    fieldData.push({ name: f.name, values: f.values?.length ? f.values : f.value ?? [] });
   }
   for (const [name, values] of Object.entries(body.fields || {})) {
-    if (values.length && !fieldData.some((f) => f.name === name)) fieldData.push({ name, values });
+    const existing = fieldData.find((f) => f.name === name);
+    if (!existing) fieldData.push({ name, values });
+    else if (!existing.values.length) existing.values = values;
   }
 
   const isOrganic = typeof body.is_organic === 'string' ? body.is_organic.toLowerCase() === 'true' : body.is_organic;
@@ -123,7 +126,7 @@ export function toConnectorLeadDetails(body: ConnectorLeadBody): ConnectorLeadDe
     adset_name: body.adset_name || undefined,
     campaign_id: body.campaign_id || undefined,
     campaign_name: body.campaign_name || undefined,
-    field_data: fieldData.slice(0, MAX_FIELDS),
+    field_data: fieldData,
   };
 }
 
@@ -149,7 +152,7 @@ export async function receiveConnectorLeadController(req: Request, res: Response
   }
 
   const details = toConnectorLeadDetails(parsed.data);
-  if (details.field_data.length === 0) {
+  if (!details.field_data.some((f) => f.values.length > 0)) {
     res.status(400).json({ success: false, message: 'Lead has no form answers (field_data or fields)' });
     return;
   }

@@ -11,6 +11,8 @@ const META_LEAD_LEASE_PREFIX = 'META_LEAD_LEASE:';
 const META_LEAD_MAX_ATTEMPTS = 5;
 const META_LEAD_LEASE_TIMEOUT_MS = 2 * 60 * 1000;
 const META_LEAD_SWEEP_INTERVAL_MS = 30 * 1000;
+/** Cap for answers copied into customer / enquiry columns; the full answer stays in the lead row's rawPayload. */
+const META_LEAD_MAPPED_VALUE_MAX = 2000;
 
 let recoveryTimer: NodeJS.Timeout | null = null;
 
@@ -299,7 +301,7 @@ export async function processMetaLeadRecord(recordId: string): Promise<void> {
     const fieldData = Array.isArray(details?.field_data) ? details.field_data : [];
     for (const f of fieldData) {
       const key = String(f?.name || '').toLowerCase();
-      const val = String(Array.isArray(f?.values) ? f.values[0] || '' : f?.value || '').trim();
+      const val = String(Array.isArray(f?.values) ? f.values[0] || '' : f?.value || '').trim().slice(0, META_LEAD_MAPPED_VALUE_MAX);
       if (!val) continue;
       if (key === 'full_name' || (key.includes('name') && !key.includes('first') && !key.includes('last'))) {
         fullName = fullName || val;
@@ -457,6 +459,8 @@ export async function processMetaLeadRecord(recordId: string): Promise<void> {
           enquiryId: enquiry.id,
           errorCode: null,
           errorMessage: null,
+          // Keep the complete fetched lead (all form questions and answers); connector rows already hold theirs.
+          ...(fromConnector ? {} : { rawPayload: { ...payload, graph_details: details } as any }),
         },
       });
 

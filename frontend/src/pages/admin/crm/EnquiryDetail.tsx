@@ -10,6 +10,7 @@ import { Timeline, TimelineEvent } from '../../../components/common/Timeline';
 import { timelineService } from '../../../services/timelineService';
 import { useAuth } from '../../../context/AuthContext';
 import EnquiryAssignmentModal from '../../../components/admin/crm/EnquiryAssignmentModal';
+import LeadFormResponses, { LeadFormResponse } from '../../../components/admin/crm/LeadFormResponses';
 
 interface FollowUpItem {
   id: string;
@@ -67,6 +68,7 @@ interface EnquiryDetailData {
     templateName?: string;
     createdAt: string;
   }>;
+  formResponses?: LeadFormResponse[];
 }
 
 function VoiceMessagePlayer({ messageId }: { messageId: string }) {
@@ -570,6 +572,8 @@ export default function EnquiryDetail() {
                   </div>
                 ) : null}
               </div>
+
+              <LeadFormResponses source={enquiry.source} responses={enquiry.formResponses} />
             </div>
           </div>
 
