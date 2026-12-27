@@ -82,17 +82,17 @@ function ownerScopeWhere(scope: ReportScope): Prisma.SalesLeadWhereInput {
   return scope.kind === 'OWN' ? { assignedToId: scope.employeeId || '__NO_ASSIGNED_LEADS__' } : {};
 }
 
-function chunk<T>(items: T[], size = IN_CHUNK): T[][] {
+export function chunk<T>(items: T[], size = IN_CHUNK): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-const isCancelledStatus = (s: unknown) => String(s || '').trim().toUpperCase() === 'CANCELLED';
-const isWonStage = (s: unknown) => String(s || '').trim().toUpperCase() === 'WON';
+export const round2 = (n: number) => Math.round(n * 100) / 100;
+export const isCancelledStatus = (s: unknown) => String(s || '').trim().toUpperCase() === 'CANCELLED';
+export const isWonStage = (s: unknown) => String(s || '').trim().toUpperCase() === 'WON';
 
-interface PersonRef {
+export interface PersonRef {
   id: string;
   employeeId: string;
   firstName: string;
@@ -101,15 +101,15 @@ interface PersonRef {
   reportingManager: { id: string; employeeId: string; firstName: string; lastName: string; status: string } | null;
 }
 
-const personSelect = {
+export const personSelect = {
   id: true, employeeId: true, firstName: true, lastName: true, status: true,
   reportingManager: { select: { id: true, employeeId: true, firstName: true, lastName: true, status: true } },
 } satisfies Prisma.EmployeeSelect;
 
-const personName = (p: { firstName: string; lastName: string; status?: string } | null | undefined) =>
+export const personName = (p: { firstName: string; lastName: string; status?: string } | null | undefined) =>
   p ? `${p.firstName} ${p.lastName}`.trim() + (p.status && p.status !== 'ACTIVE' ? ' (inactive)' : '') : 'Unassigned';
 
-const customerName = (c: { firstName: string; lastName: string | null }) => `${c.firstName} ${c.lastName || ''}`.trim();
+export const customerName = (c: { firstName: string; lastName: string | null }) => `${c.firstName} ${c.lastName || ''}`.trim();
 
 export interface PerformanceRow {
   key: string;
@@ -205,11 +205,11 @@ export interface SalesReport {
   conversions: ConversionRow[];
 }
 
-function emptyPerf(key: string, name: string, code: string): PerformanceRow {
+export function emptyPerf(key: string, name: string, code: string): PerformanceRow {
   return { key, name, code, leadsReceived: 0, leadsConverted: 0, conversionRate: 0, bookings: 0, cancelledBookings: 0, salesValue: 0, collected: 0, pending: 0 };
 }
 
-function finalizePerf(rows: Map<string, PerformanceRow>): PerformanceRow[] {
+export function finalizePerf(rows: Map<string, PerformanceRow>): PerformanceRow[] {
   return [...rows.values()]
     .map((r) => ({
       ...r,
