@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assignLeadAutomatically, assignLeadManually, getEligibleSalesExecutives } from '../services/leadAssignmentService';
 import { resolveDefaultPipelineStageId } from '../services/pipelineStageService';
 import { generateEnquiryReference, generateUniqueEnquiryReference } from '../services/enquiryReferenceService';
+import { getLeadFormResponses } from '../services/leadFormResponsesService';
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 
@@ -616,7 +617,8 @@ export async function getEnquiryById(req: Request, res: Response): Promise<void>
       return;
     }
 
-    res.json({ success: true, data: check.enquiry });
+    const formResponses = await getLeadFormResponses(check.enquiry.metaMessages || []);
+    res.json({ success: true, data: { ...check.enquiry, formResponses } });
   } catch (error) {
     console.error('Get enquiry error:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch enquiry.' });
