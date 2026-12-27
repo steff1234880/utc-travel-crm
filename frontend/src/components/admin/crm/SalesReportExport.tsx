@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { FileDown, Loader2, CalendarRange, CheckCircle2 } from 'lucide-react';
 import api from '../../../services/api';
 
-type Preset = 'today' | 'week' | 'month' | 'custom';
+export type Preset = 'today' | 'week' | 'month' | 'custom';
 
 /** Today's calendar date in IST (the report's timezone), as YYYY-MM-DD. */
-function istToday(): string {
+export function istToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 
@@ -24,7 +24,7 @@ export function presetRange(preset: Exclude<Preset, 'custom'>, today = istToday(
   return { from: `${today.slice(0, 8)}01`, to: today };
 }
 
-async function readBlobError(err: any): Promise<string> {
+export async function readBlobError(err: any): Promise<string> {
   const data = err?.response?.data;
   if (data instanceof Blob) {
     try {
@@ -39,7 +39,7 @@ async function readBlobError(err: any): Promise<string> {
   return data?.message || 'Failed to generate the sales report. Please try again.';
 }
 
-const PRESETS: Array<{ key: Preset; label: string }> = [
+export const PRESETS: Array<{ key: Preset; label: string }> = [
   { key: 'today', label: 'Today' },
   { key: 'week', label: 'This Week' },
   { key: 'month', label: 'This Month' },
