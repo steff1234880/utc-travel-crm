@@ -299,7 +299,7 @@ const CampaignSalesReport = () => {
                             <td className={tdNum}>{r.bookingAmount === null ? NA : amount(r.bookingAmount)}</td>
                             <td className={tdNum}>{r.collected === null ? NA : amount(r.collected)}</td>
                             <td className={td}>{r.paymentStatus || NA}</td>
-                            <td className={`${td} whitespace-nowrap`}>{r.converted ? 'Converted' : 'Not converted'}</td>
+                            <td className={`${td} whitespace-nowrap`}>{r.converted ? 'Converted' : 'Not Converted'}</td>
                           </tr>
                         ))}
                       </tbody>

@@ -21,7 +21,7 @@ import type { AddressInfo } from 'net';
 import prisma from '../src/utils/prisma';
 import salesRoutes from '../src/routes/salesRoutes';
 import { generateAccessToken } from '../src/utils/jwt.utils';
-import { NO_CAMPAIGN, deriveCampaign, parseCampaignFilter } from '../src/services/campaignSalesReportService';
+import { NO_CAMPAIGN, deriveCampaign, deriveCampaignId, parseCampaignFilter } from '../src/services/campaignSalesReportService';
 import { excelSafe } from '../src/services/campaignSalesReportExcel';
 
 const TAG = `crtest${Date.now()}`;
@@ -96,6 +96,10 @@ async function main() {
     const payload = { connector_details: { campaign_name: 'Spoofed' } };
     assert.strictEqual(deriveCampaign({ metaRows: [{ type: 'LEADGEN', externalId: '1', rawPayload: payload }] }), null);
     assert.strictEqual(deriveCampaign({ metaRows: [{ type: 'LEADGEN_CONNECTOR', externalId: '1', rawPayload: payload }] }), 'Spoofed');
+    assert.deepStrictEqual(deriveCampaignId({ message: `${lead}Campaign: Goa\nCampaign ID: 9` }), { id: '9', fromLeadForm: true });
+    assert.deepStrictEqual(deriveCampaignId({ requirementNotes: 'Meta Campaign Attribution: Goa\nCampaign ID: 9' }), { id: '9', fromLeadForm: false });
+    assert.strictEqual(deriveCampaignId({ message: `${lead}Form Answers: x\nCampaign ID: 9`, requirementNotes: 'Campaign ID: 9' }), null);
+    assert.strictEqual(deriveCampaignId({ metaRows: [{ type: 'LEADGEN', externalId: '1', rawPayload: { connector_details: { campaign_id: '9' } } }] }), null);
     assert.strictEqual(parseCampaignFilter(['a', 'b']).ok, false);
     assert.strictEqual(parseCampaignFilter('   ').ok, false);
   });
@@ -244,11 +248,11 @@ async function main() {
       assert.deepStrictEqual(all.availableCampaigns.map((c: any) => c.label), ['Bali Special', 'Goa Winter', 'Kerala', 'No campaign recorded']);
       //                                                 enq lead conv book canc value   coll    pend   cancelled
       assert.deepStrictEqual(pick(camp(all, 'Goa Winter')), [2, 2, 2, 4, 0, 190000, 118000, 72000, 0]);
-      assert.deepStrictEqual(pick(camp(all, 'Bali Special')), [2, 2, 2, 0, 1, 0, 0, 0, 80000]);
+      assert.deepStrictEqual(pick(camp(all, 'Bali Special')), [2, 2, 1, 0, 1, 0, 0, 0, 80000]);
       assert.deepStrictEqual(pick(camp(all, 'Kerala')), [1, 1, 1, 0, 0, 0, 0, 0, 0]);
       assert.deepStrictEqual(pick(camp(all, 'No campaign recorded')), [3, 1, 0, 1, 0, 7000, 7000, 0, 0]);
-      assert.deepStrictEqual(pick(all.totals), [8, 6, 5, 5, 1, 197000, 125000, 72000, 80000]);
-      assert.strictEqual(all.totals.conversionRate, 83.33);
+      assert.deepStrictEqual(pick(all.totals), [8, 6, 4, 5, 1, 197000, 125000, 72000, 80000]);
+      assert.strictEqual(all.totals.conversionRate, 66.67);
       assert.strictEqual(all.totalRows, 10); // 9 leads / enquiries, one of them with two bookings
     });
 
@@ -256,9 +260,10 @@ async function main() {
       const old = (await get(admin.token, `/report?${P}`)).json.data;
       const s = old.summary;
       assert.deepStrictEqual(pick(all.totals), [
-        s.enquiriesReceived, s.leadsReceived, s.leadsConverted, s.bookingsConfirmed, s.bookingsCancelled, s.totalSalesValue, s.totalCollected, s.pendingAmount, s.cancelledValue,
+        // The date-wise report also counts B2 (Won without a booking) as converted
+        s.enquiriesReceived, s.leadsReceived, s.leadsConverted - 1, s.bookingsConfirmed, s.bookingsCancelled, s.totalSalesValue, s.totalCollected, s.pendingAmount, s.cancelledValue,
       ]);
-      const people = (rows: any[]) => rows.map((r) => [r.key, r.leadsReceived, r.leadsConverted, r.bookings, r.cancelledBookings, r.salesValue, r.collected, r.pending]).sort();
+      const people = (rows: any[]) => rows.map((r) => [r.key, r.leadsReceived, r.bookings, r.cancelledBookings, r.salesValue, r.collected, r.pending]).sort();
       assert.deepStrictEqual(people(all.executives), people(old.executives));
     });
 
@@ -288,7 +293,7 @@ async function main() {
       assert.deepStrictEqual([row('REF-G2').collected, row('REF-G2').balance, row('REF-G2').paymentStatus], [18000, 32000, 'Partly paid']);
       assert.deepStrictEqual([row('REF-G3').manager, row('REF-G3').paymentStatus], [null, 'Unpaid']);
       assert.strictEqual(row('REF-B1').paymentStatus, 'Booking cancelled');
-      assert.deepStrictEqual([row('REF-B2').booking, row('REF-B2').bookingAmount, row('REF-B2').converted], [null, null, true]);
+      assert.deepStrictEqual([row('REF-B2').booking, row('REF-B2').bookingAmount, row('REF-B2').converted, row('REF-B2').leadStatus], [null, null, false, 'Won']);
       assert.deepStrictEqual([row('REF-K1').executive, row('REF-K1').bookingAmount, row('REF-K1').bookedOutsidePeriod.ref], ['Unassigned', null, 'BK-K1']);
       assert.deepStrictEqual([row('REF-N1').campaign, row('REF-N1').phone, row('REF-N1').paymentStatus, row('REF-N1').payments[0].amount], [null, null, 'Paid without booking', 1500]);
       assert.deepStrictEqual([row('REF-N2').executive, row('REF-N2').converted], ['Arun Exec', false]);
@@ -302,8 +307,8 @@ async function main() {
       assert.match(r.disposition, /attachment; filename="UTC-Sales-Report_All-Campaigns_2026-11-01_to_2026-11-30\.xlsx"/);
       save('all.xlsx', r.buf);
       const { book, table } = await readExcel(r.buf);
-      assert.deepStrictEqual(book.worksheets.map((s) => s.name), ['Summary', 'Campaign Summary', 'Sales Performance', 'Sales Details']);
-      const d = table('Sales Details');
+      assert.deepStrictEqual(book.worksheets.map((s) => s.name), ['Customer Details', 'Summary', 'Campaign Summary', 'Sales Performance']);
+      const d = table('Customer Details');
       for (const h of ['Enquiry / Lead Reference', 'Customer Name', 'Phone Number', 'Campaign Name', 'Sales Executive', 'Sales Manager', 'Enquiry Date',
         'Booking Details', 'Booking Amount', 'Payment Details', 'Payment Status', 'Conversion Status']) assert.ok(d.headers.includes(h), h);
       assert.deepStrictEqual(d.rows.map((x) => x['Enquiry / Lead Reference']), all.rows.map((x: any) => x.reference));
@@ -346,12 +351,67 @@ async function main() {
       const [x, p] = await Promise.all([get(admin.token, `${R}/excel?${q}`), get(admin.token, `${R}/pdf?${q}`)]);
       assert.match(x.disposition, /_Goa-Winter_/);
       save('goa.pdf', p.buf);
-      const d = (await readExcel(x.buf)).table('Sales Details');
+      const d = (await readExcel(x.buf)).table('Customer Details');
       assert.deepStrictEqual(d.rows.map((r) => r['Booking Details']), ['BK-G3', 'BK-G1', 'BK-G1b', 'BK-G2']);
       assert.strictEqual(d.total['Booking Amount'], 190000);
       const t = pdfText(p.buf);
       assert.ok(t.includes('INR 1,90,000.00') && t.includes('BK-G1b'));
       for (const other of ['REF-B1', 'REF-K1', 'REF-N1', 'Bali Special', 'Kerala']) assert.ok(!t.includes(other), other);
+    });
+
+    await step('regression: one campaign lists every customer it generated, converted or not, on the first sheet', async () => {
+      const at = (day: number) => ist(`2026-09-${String(day).padStart(2, '0')}`);
+      const meta = (id: string, extra: string) => `Platform: Facebook\nMeta Lead ID: ${id}\n${extra}`;
+      // One Meta campaign (ID 777) reaching the CRM in five ways; only the first lead is booked
+      const booked = await mkLead('S1', { name: 'Booked', exec: ex1.id, at: at(1), source: 'Facebook Lead Ad', message: meta('s1', 'Campaign: Goa_Leads_Old\nCampaign ID: 777') });
+      await mkLead('S2', { name: 'Renamed', exec: ex1.id, at: at(2), source: 'Instagram Lead Ad', message: meta('s2', 'Campaign: Goa_Leads_Sep\nCampaign ID: 777') });
+      await mkLead('S3', { name: 'IdOnly', exec: null, at: at(3), source: 'Facebook Lead Ad', message: meta('s3', 'Campaign ID: 777') });
+      const wa = await mkLead('S4', { name: 'Whats', exec: ex2.id, at: at(4), source: 'WhatsApp - Goa' });
+      await prisma.customerRequirement.create({ data: { salesLeadId: wa.lead.id, notes: 'Meta Campaign Attribution: Goa\nCampaign ID: 777' } });
+      const s5 = await mkLead('S5', { name: 'Connector', exec: ex1.id, at: at(5), source: 'Facebook Lead Ad' });
+      await metaRow('connector:s5', 'LEADGEN_CONNECTOR', { connector_details: { campaign_id: '777' } }, s5.enquiry.id);
+      // Another campaign, a WhatsApp lead without the ID, and a lead without a campaign
+      await mkLead('S6', { name: 'Kash', exec: ex1.id, at: at(6), source: 'WhatsApp - Kashmir' });
+      await mkLead('S7', { name: 'NoId', exec: ex1.id, at: at(7), source: 'WhatsApp - Goa' });
+      await mkLead('S8', { name: 'Walkin', exec: ex1.id, at: at(8), source: 'Referral', status: 'WON' });
+      const b = await mkBooking(booked, 'S1', 45000, at(9));
+      await pay(booked, 'TS1', 15000, at(9), { bookingPrepId: b.b.id });
+
+      const q = 'from=2026-09-01&to=2026-09-30';
+      const page = (await get(admin.token, `${R}?${q}`)).json.data;
+      assert.deepStrictEqual(page.availableCampaigns.map((c: any) => c.label), ['Goa', 'Goa_Leads_Sep', 'Kashmir', 'No campaign recorded']);
+
+      const ONE = ['REF-S1', 'REF-S2', 'REF-S3', 'REF-S4', 'REF-S5'];
+      // The former name and the bare ID still find the campaign
+      for (const name of ['Goa_Leads_Sep', 'Goa_Leads_Old', 'Campaign #777']) {
+        const r = await get(admin.token, `${R}/excel?${q}&campaign=${encodeURIComponent(name)}`);
+        assert.match(r.disposition, /_Goa-Leads-Sep_/);
+        const { book, table } = await readExcel(r.buf);
+        save('one-campaign.xlsx', r.buf);
+        assert.strictEqual(book.worksheets[0].name, 'Customer Details');
+        const d = table('Customer Details');
+        assert.deepStrictEqual(d.rows.map((x) => x['Enquiry / Lead Reference']), ONE);
+        assert.deepStrictEqual(d.rows.map((x) => x['Customer Name']), ['Booked', 'Renamed', 'IdOnly', 'Whats', 'Connector'].map((x) => `${x} Customer`));
+        for (const x of d.rows) {
+          assert.match(x['Phone Number'], /^\+9190000000/);
+          assert.strictEqual(x['Campaign Name'], 'Goa_Leads_Sep');
+          assert.ok(x['Enquiry Date'] instanceof Date);
+        }
+        assert.deepStrictEqual(d.rows.map((x) => x['Sales Executive']), ['Arun Exec', 'Arun Exec', 'Unassigned', 'Bina Exec', 'Arun Exec']);
+        assert.deepStrictEqual(d.rows.map((x) => x['Sales Manager']), ['Meera Manager', 'Meera Manager', 'Not available', 'Not available', 'Meera Manager']);
+        assert.deepStrictEqual(d.rows.map((x) => x['Conversion Status']), ['Converted', 'Not Converted', 'Not Converted', 'Not Converted', 'Not Converted']);
+        assert.deepStrictEqual(d.rows.map((x) => x['Booking Amount']), [45000, null, null, null, null]);
+        assert.match(d.rows[0]['Payment Details'], /15,000\.00 \(UPI, TS1\)/);
+        assert.strictEqual(d.rows[1]['Booking Details'], 'No booking');
+      }
+
+      const d = (await readExcel((await get(admin.token, `${R}/excel?${q}`)).buf)).table('Customer Details');
+      assert.deepStrictEqual(d.rows.map((x) => x['Enquiry / Lead Reference']).sort(), [...ONE, 'REF-S6', 'REF-S7', 'REF-S8']);
+      const won = d.rows.find((x) => x['Enquiry / Lead Reference'] === 'REF-S8')!;
+      assert.deepStrictEqual([won['Lead Status'], won['Conversion Status']], ['Won', 'Not Converted']);
+      const pdf = pdfText((await get(admin.token, `${R}/pdf?${q}&campaign=Goa_Leads_Sep`)).buf);
+      for (const ref of ONE) assert.ok(pdf.includes(ref), ref);
+      assert.ok(!pdf.includes('REF-S6') && !pdf.includes('REF-S7'));
     });
 
     await step('empty period: valid Excel and PDF', async () => {
@@ -377,11 +437,11 @@ async function main() {
       const t1 = Date.now();
       const p = await get(admin.token, `${R}/pdf?${q}`);
       console.log(`      Excel ${t1 - t0} ms, PDF ${Date.now() - t1} ms`);
-      const d = (await readExcel(x.buf)).table('Sales Details');
+      const d = (await readExcel(x.buf)).table('Customer Details');
       assert.strictEqual(d.rows.length, 3000);
       assert.strictEqual(d.total['Booking Amount'], 3000000);
       assert.strictEqual(new Set(pdfText(p.buf).match(/BULK-\d+/g)).size, 3000);
-      const kerala = (await readExcel((await get(admin.token, `${R}/excel?${q}&campaign=Kerala`)).buf)).table('Sales Details');
+      const kerala = (await readExcel((await get(admin.token, `${R}/excel?${q}&campaign=Kerala`)).buf)).table('Customer Details');
       assert.strictEqual(kerala.rows.length, 1500);
     });
   } finally {
