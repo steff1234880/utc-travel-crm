@@ -10,11 +10,11 @@ import { renderCampaignSalesReportPdf } from '../services/campaignSalesReportPdf
 const PREVIEW_ROWS = 50;
 const FULL_REPORT_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'CEO_SUPER_ADMIN']);
 
-/** Campaign sales reports hold the whole team's customers and payments: Admin, CEO and Super Admin only. */
+/** Sales reports hold the whole team's customers and payments: Admin, CEO and Super Admin only. */
 export const requireFullReportAccess = (req: Request, res: Response, next: NextFunction): void => {
   const role = (req.user?.roleName || '').toUpperCase().trim().replace(/[^A-Z]+/g, '_');
   if (FULL_REPORT_ROLES.has(role)) return next();
-  res.status(403).json({ success: false, message: 'Campaign sales reports are available to Admin, CEO and Super Admin only.' });
+  res.status(403).json({ success: false, message: 'Sales reports are available to Admin, CEO and Super Admin only.' });
 };
 
 /** The one place where the page, Excel and PDF requests become a report. Returns null when it already sent a 400. */

@@ -17,11 +17,13 @@ if (!/^postgres(ql)?:\/\/[^@]*@(127\.0\.0\.1|localhost)(:\d+)?\//.test(dbUrl) ||
 import fs from 'fs';
 import zlib from 'zlib';
 import express from 'express';
+import { PassThrough } from 'stream';
 import type { AddressInfo } from 'net';
 import prisma from '../src/utils/prisma';
 import salesRoutes from '../src/routes/salesRoutes';
 import { generateAccessToken } from '../src/utils/jwt.utils';
-import { parseReportRange } from '../src/services/salesReportService';
+import { buildSalesReport, parseReportRange, resolveReportScope } from '../src/services/salesReportService';
+import { renderSalesReportPdf } from '../src/services/salesReportPdf';
 
 const TAG = `srtest${Date.now()}`;
 let passed = 0;
@@ -152,6 +154,12 @@ async function main() {
   await prisma.refund.create({ data: { transactionId: rt.id, customerId: custs[1].id, quotationId: B2.q.id } });
 
   const Q = '/report?from=2026-11-01&to=2026-11-30';
+  /** The report limited to one executive's leads. No role can request it over HTTP any more; the scoping itself must still hold. */
+  const ownReport = async (employeeId: string) => {
+    const r = parseReportRange('2026-11-01', '2026-11-30');
+    assert.ok(r.ok);
+    return buildSalesReport(r.range, resolveReportScope({ isSuperOrAdmin: false, isSalesManager: false, isSalesExecutive: true, employeeId }));
+  };
 
   try {
     await step('date parsing: inclusive IST day bounds and validation', async () => {
@@ -166,12 +174,14 @@ async function main() {
       assert.strictEqual(parseReportRange('', '2026-03-01').ok, false);
     });
 
-    await step('400 on bad dates, 401 without token, 403 for non-sales role', async () => {
+    await step('400 on bad dates, 401 without token, 403 for every role except admins', async () => {
       assert.strictEqual((await getJson(admin.token, '/report?from=2026-11-30&to=2026-11-01')).status, 400);
       assert.strictEqual((await getJson(admin.token, '/report/pdf?from=x&to=y')).status, 400);
       assert.strictEqual((await fetch(`${base}/api/crm/sales${Q}`)).status, 401);
-      assert.strictEqual((await getJson(hrU.token, Q)).status, 403);
-      assert.strictEqual((await getPdf(hrU.token, `/report/pdf?from=2026-11-01&to=2026-11-30`)).status, 403);
+      for (const u of [hrU, mgrU, ex1U, ex2U]) {
+        assert.strictEqual((await getJson(u.token, Q)).status, 403);
+        assert.strictEqual((await getPdf(u.token, `/report/pdf?from=2026-11-01&to=2026-11-30`)).status, 403);
+      }
     });
 
     // The test DB may hold other data, so compare only the rows created here via per-person rows,
@@ -209,11 +219,9 @@ async function main() {
       }
     });
 
-    await step('sales executive sees only own leads and bookings', async () => {
-      const { status, body } = await getJson(ex2U.token, Q);
-      assert.strictEqual(status, 200);
-      const d = body.data;
-      assert.strictEqual(d.scope, 'Leads assigned to you only');
+    await step('own-leads scope covers only that executive\'s leads and bookings', async () => {
+      const d = await ownReport(ex2.id);
+      assert.strictEqual(d.scope.description, 'Leads assigned to you only');
       assert.deepStrictEqual(d.executives.map((r: any) => r.code), [`${TAG}-E2`]);
       assert.strictEqual(d.summary.leadsReceived, 2);
       assert.strictEqual(d.summary.enquiriesReceived, 2);
@@ -223,17 +231,20 @@ async function main() {
       assert.strictEqual(d.summary.refundsInPeriod, 0);
     });
 
-    await step('sales executive PDF excludes other executives\' customers', async () => {
-      const r = await getPdf(ex2U.token, '/report/pdf?from=2026-11-01&to=2026-11-30');
-      assert.strictEqual(r.status, 200);
-      assert.ok(pdfContains(r.buf, 'Uma Customer') && pdfContains(r.buf, 'Tom Customer'), 'own customers must appear');
-      assert.ok(!pdfContains(r.buf, 'Ravi Customer') && !pdfContains(r.buf, 'Sara Customer'), 'other executives\' customers must not appear');
+    await step('own-leads PDF excludes other executives\' customers', async () => {
+      const out = new PassThrough();
+      const parts: Buffer[] = [];
+      out.on('data', (p) => parts.push(p));
+      await renderSalesReportPdf(await ownReport(ex2.id), out, { preparedBy: 'test' });
+      const own = Buffer.concat(parts);
+      assert.ok(pdfContains(own, 'Uma Customer') && pdfContains(own, 'Tom Customer'), 'own customers must appear');
+      assert.ok(!pdfContains(own, 'Ravi Customer') && !pdfContains(own, 'Sara Customer'), 'other executives\' customers must not appear');
       const adminPdf = await getPdf(admin.token, '/report/pdf?from=2026-11-01&to=2026-11-30');
       assert.ok(pdfContains(adminPdf.buf, 'Ravi Customer'), 'positive control: admin PDF shows them');
     });
 
-    await step('sales manager sees the whole team', async () => {
-      const { status, body } = await getJson(mgrU.token, Q);
+    await step('admin sees the whole team', async () => {
+      const { status, body } = await getJson(admin.token, Q);
       assert.strictEqual(status, 200);
       const codes = body.data.executives.map((r: any) => r.code);
       assert.ok(codes.includes(`${TAG}-E1`) && codes.includes(`${TAG}-E2`));
@@ -261,7 +272,7 @@ async function main() {
     await step('booking of an archived (deleted) lead is still counted', async () => {
       // Deleting a lead that has quotations archives it instead (leadController); its booking and money must stay in the report.
       const before = (await getJson(admin.token, Q)).body.data;
-      const exBefore = (await getJson(ex2U.token, Q)).body.data.summary;
+      const exBefore = (await ownReport(ex2.id)).summary;
       const L6 = await mkLead('L6', custs[3].id, ex2.id, ist('2026-11-10'), 'Website');
       const B6 = await mkBooking(L6.id, custs[3].id, 30000, ist('2026-11-11'));
       await pay(custs[3].id, 30000, ist('2026-11-11'), { quotationId: B6.q.id });
@@ -278,11 +289,11 @@ async function main() {
       assert.strictEqual(after.summary.totalSalesValue, before.summary.totalSalesValue + 30000);
       assert.strictEqual(after.summary.totalCollected, before.summary.totalCollected + 30000);
 
-      // The assigned executive still sees it; the other executive does not
-      const exAfter = (await getJson(ex2U.token, Q)).body.data.summary;
+      // It is in the assigned executive's scope and not in the other executive's
+      const exAfter = (await ownReport(ex2.id)).summary;
       assert.strictEqual(exAfter.bookingsConfirmed, exBefore.bookingsConfirmed + 1);
       assert.strictEqual(exAfter.paymentsReceivedInPeriod, exBefore.paymentsReceivedInPeriod + 30000);
-      const ex1Data = (await getJson(ex1U.token, Q)).body.data;
+      const ex1Data = await ownReport(ex1.id);
       assert.ok(!ex1Data.executives.some((r: any) => r.code === `${TAG}-E2`));
     });
 

@@ -10,10 +10,9 @@ const router = Router();
 
 router.get('/dashboard', authenticate, authorizeRole(['ADMIN', 'SUPER_ADMIN', 'Sales Manager', 'Sales Executive']), getSalesDashboardMetrics);
 router.get('/pipeline', authenticate, authorizeRole(['ADMIN', 'SUPER_ADMIN', 'Sales Manager', 'Sales Executive']), getSalesPipeline);
-// Date-wise sales report (same roles as the Sales dashboard; data is scoped per role inside the report)
-router.get('/report', authenticate, authorizeRole(['ADMIN', 'SUPER_ADMIN', 'Sales Manager', 'Sales Executive']), getSalesReportSummary);
-router.get('/report/pdf', authenticate, authorizeRole(['ADMIN', 'SUPER_ADMIN', 'Sales Manager', 'Sales Executive']), downloadSalesReportPdf);
-// Campaign sales reports: Admin / CEO / Super Admin only
+// Sales reports (page data, PDF and Excel): Admin / CEO / Super Admin only
+router.get('/report', authenticate, requireFullReportAccess, getSalesReportSummary);
+router.get('/report/pdf', authenticate, requireFullReportAccess, downloadSalesReportPdf);
 router.get('/report/campaigns', authenticate, requireFullReportAccess, getCampaignSalesReport);
 router.get('/report/campaigns/excel', authenticate, requireFullReportAccess, downloadCampaignSalesReportExcel);
 router.get('/report/campaigns/pdf', authenticate, requireFullReportAccess, downloadCampaignSalesReportPdf);

@@ -1,9 +1,11 @@
 import SalesReportExport from '../../../components/admin/crm/SalesReportExport';
-import CampaignSalesReport, { canViewCampaignReport } from '../../../components/admin/crm/CampaignSalesReport';
+import CampaignSalesReport, { canViewSalesReport } from '../../../components/admin/crm/CampaignSalesReport';
 import { useAuth } from '../../../context/AuthContext';
+import UnauthorizedPage from '../UnauthorizedPage';
 
 const SalesReport = () => {
   const { user } = useAuth();
+  if (!canViewSalesReport(user?.roleName)) return <UnauthorizedPage requiredRole="Admin, CEO, Super Admin" />;
   return (
     <div className="p-4 sm:p-8 w-full min-w-0 max-w-7xl mx-auto space-y-6">
       <div>
@@ -12,7 +14,7 @@ const SalesReport = () => {
           Date-wise sales report with totals, sales executive and manager performance, bookings, payments and conversions.
         </p>
       </div>
-      {canViewCampaignReport(user?.roleName) && <CampaignSalesReport />}
+      <CampaignSalesReport />
       <SalesReportExport />
     </div>
   );

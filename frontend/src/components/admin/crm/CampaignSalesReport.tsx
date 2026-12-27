@@ -5,7 +5,7 @@ import api from '../../../services/api';
 import { PRESETS, Preset, istToday, presetRange, readBlobError } from './SalesReportExport';
 
 /** Same roles as the backend check (requireFullReportAccess), which is what actually protects the data. */
-export const canViewCampaignReport = (roleName?: string | null): boolean =>
+export const canViewSalesReport = (roleName?: string | null): boolean =>
   ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN', 'CEO', 'CEO_SUPER_ADMIN'].includes((roleName || '').toUpperCase().trim().replace(/[^A-Z]+/g, '_'));
 
 interface CampaignRow {

@@ -216,10 +216,17 @@ async function main() {
       }
     });
 
-    await step('existing Sales Report access is unchanged for Sales Manager and Sales Executive', async () => {
-      for (const u of [mgrU, exU, admin]) {
-        assert.strictEqual((await get(u.token, `/report?${P}`)).status, 200);
-        assert.strictEqual((await get(u.token, `/report/pdf?${P}`)).status, 200);
+    await step('the date-wise Sales Report has the same access rule', async () => {
+      for (const url of [`/report?${P}`, `/report/pdf?${P}`]) {
+        assert.strictEqual((await get(null, url)).status, 401, url);
+        for (const u of [mgrU, exU, hrU, supervisor]) assert.strictEqual((await get(u.token, url)).status, 403, url);
+        for (const u of [admin, ceo, superAdmin]) assert.strictEqual((await get(u.token, url)).status, 200, url);
+      }
+    });
+
+    await step('Sales Manager and Sales Executive keep the Sales dashboard, pipeline and bookings', async () => {
+      for (const u of [mgrU, exU]) {
+        for (const url of ['/dashboard', '/pipeline', '/bookings/preparations']) assert.strictEqual((await get(u.token, url)).status, 200, url);
       }
     });
 

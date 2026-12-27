@@ -72,7 +72,7 @@ export default function AdminLayout() {
       items: [
         { name: 'Sales CRM', path: '/admin/crm/dashboard', icon: TrendingUp, module: 'Sales CRM' },
         { name: 'Sales Pipeline', path: '/admin/crm/pipeline', icon: Columns, module: 'Sales CRM' },
-        { name: 'Sales Report', path: '/admin/crm/sales-report', icon: FileDown, module: 'Sales CRM', roles: ['Sales Manager', 'Sales Executive', 'CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN'] },
+        { name: 'Sales Report', path: '/admin/crm/sales-report', icon: FileDown, module: 'Sales CRM', roles: ['CEO / Super Admin', 'Admin', 'ADMIN', 'SUPER_ADMIN'] },
       ]
     },
     {
