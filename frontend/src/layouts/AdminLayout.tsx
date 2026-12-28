@@ -393,12 +393,12 @@ export default function AdminLayout() {
           >
             {/* Module Workspace Header matching website branding */}
             <div className="p-5 pb-4 flex items-center justify-between border-b border-slate-100">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${activeCategory?.badgeColor || 'bg-rose-50 text-[#8b182b]'}`}>
                   {activeCategory ? <activeCategory.icon className="w-6 h-6" /> : <LayoutGrid className="w-6 h-6" />}
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base font-bold text-slate-900 leading-tight truncate">
+                  <h2 className="text-base font-bold text-slate-900 leading-tight">
                     {activeCategory?.name || 'Workspace'}
                   </h2>
                   <p className="text-xs text-slate-400 font-medium">Workspace</p>

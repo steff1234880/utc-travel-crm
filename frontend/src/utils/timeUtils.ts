@@ -8,6 +8,24 @@
 
 export const CRM_TIMEZONE = 'Asia/Kolkata';
 
+/** Value for a `datetime-local` input, in the user's own time zone. Empty for a missing or invalid date. */
+export function toDateTimeInput(val?: string | Date | null): string {
+  if (!val) return '';
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * Exact moment for a `datetime-local` input value. The raw value has no time zone, so the server would read
+ * it in the server's zone instead of the user's.
+ */
+export function fromDateTimeInput(val: string): string {
+  const d = new Date(val);
+  return isNaN(d.getTime()) ? '' : d.toISOString();
+}
+
 /**
  * Formats an ISO timestamp or time string into a clean 12-hour format (e.g. "09:30 AM").
  * Respects company/business timezone (Asia/Kolkata) so that times display accurately

@@ -15,16 +15,16 @@ export default function LeadFormResponses({ source, responses = [] }: { source: 
   if (responses.length === 0 && !LEAD_AD_SOURCES.includes(source)) return null;
 
   return (
-    <div>
-      <h3 className="text-lg font-bold text-slate-900 mb-4 border-b border-slate-100 pb-2">Facebook / Instagram Form Responses</h3>
+    <div className="mt-6 pt-5 border-t border-slate-100">
+      <h3 className="text-base font-bold text-slate-900 mb-4">Lead Form Answers</h3>
       {responses.length === 0 ? (
         <p className="text-sm text-slate-500">The original form responses were not stored for this lead.</p>
       ) : (
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {responses.map((r, i) => (
             <div key={`${i}-${r.question}`} className="min-w-0">
-              <dt className="text-xs text-slate-500 font-medium break-words">{questionLabel(r.question)}</dt>
-              <dd className="font-medium text-slate-900 whitespace-pre-wrap break-words mt-0.5">
+              <dt className="text-xs text-slate-500 break-words">{questionLabel(r.question)}</dt>
+              <dd className="text-sm font-semibold text-slate-900 whitespace-pre-wrap break-words mt-0.5">
                 {r.answers.length ? r.answers.join(', ') : 'Not answered'}
               </dd>
             </div>

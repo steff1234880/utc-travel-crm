@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../services/api';
+import { toDateTimeInput, fromDateTimeInput } from '../../../utils/timeUtils';
 
 interface FollowUpModalProps {
   isOpen: boolean;
@@ -20,12 +21,10 @@ const FollowUpModal: React.FC<FollowUpModalProps> = ({ isOpen, onClose, onSucces
 
   useEffect(() => {
     if (existingFollowUp) {
-      // Format datetime-local string (YYYY-MM-DDThh:mm)
-      const dateStr = new Date(existingFollowUp.scheduledFor).toISOString().slice(0, 16);
       setFormData({
         type: existingFollowUp.type || 'Call',
         notes: existingFollowUp.notes || '',
-        scheduledFor: dateStr,
+        scheduledFor: toDateTimeInput(existingFollowUp.scheduledFor),
         status: existingFollowUp.status || 'PENDING'
       });
     } else {
@@ -44,11 +43,12 @@ const FollowUpModal: React.FC<FollowUpModalProps> = ({ isOpen, onClose, onSucces
     e.preventDefault();
     setLoading(true);
 
+    const payload = { ...formData, scheduledFor: fromDateTimeInput(formData.scheduledFor) };
     try {
       if (existingFollowUp) {
-        await api.patch(`/crm/leads/${leadId}/followups/${existingFollowUp.id}`, formData);
+        await api.patch(`/crm/leads/${leadId}/followups/${existingFollowUp.id}`, payload);
       } else {
-        await api.post(`/crm/leads/${leadId}/followups`, formData);
+        await api.post(`/crm/leads/${leadId}/followups`, payload);
       }
       onSuccess();
     } catch (error: any) {

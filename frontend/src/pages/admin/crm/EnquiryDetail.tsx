@@ -3,14 +3,16 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../../services/api';
 import { 
-  ArrowLeft, User, Phone, Mail, Calendar, MapPin, DollarSign, Clock, 
+  ArrowLeft, Phone, Mail, Calendar, MapPin, Wallet, Clock, Users, ChevronDown, StickyNote,
   MessageCircle, Plus, CheckCircle2, XCircle, AlertCircle, Edit, Check, Trash2, Activity, UserCheck 
 } from 'lucide-react';
 import { Timeline, TimelineEvent } from '../../../components/common/Timeline';
 import { timelineService } from '../../../services/timelineService';
 import { useAuth } from '../../../context/AuthContext';
+import { toDateTimeInput, fromDateTimeInput } from '../../../utils/timeUtils';
 import EnquiryAssignmentModal from '../../../components/admin/crm/EnquiryAssignmentModal';
 import LeadFormResponses, { LeadFormResponse } from '../../../components/admin/crm/LeadFormResponses';
+import { parseLeadMessage, isPlaceholderLeadEmail } from '../../../components/admin/crm/leadMessage';
 
 interface FollowUpItem {
   id: string;
@@ -114,6 +116,96 @@ function VoiceMessagePlayer({ messageId }: { messageId: string }) {
     >
       {loading ? 'Loading audio...' : '▶ Play Voice Note'}
     </button>
+  );
+}
+
+const CARD = 'bg-white rounded-2xl shadow-sm border border-slate-200/80';
+
+const STATUS_STYLES: Record<string, string> = {
+  NEW: 'bg-sky-50 border-sky-200 text-sky-800',
+  FOLLOW_UP: 'bg-amber-50 border-amber-200 text-amber-900',
+  CONVERTED: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+  NOT_INTERESTED: 'bg-slate-100 border-slate-300 text-slate-700',
+  LOST: 'bg-slate-100 border-slate-300 text-slate-700',
+  CLOSED: 'bg-slate-100 border-slate-300 text-slate-700',
+};
+
+const FOLLOW_UP_TYPES: Record<string, string> = {
+  CALL: 'Phone call',
+  WHATSAPP: 'WhatsApp',
+  EMAIL: 'Email',
+  MEETING: 'Meeting',
+  OTHER: 'Other',
+};
+
+const formatDate = (value: string) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
+const formatDateTime = (value: string) =>
+  new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const initialsOf = (name: string) =>
+  name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+
+function Fact({ icon: Icon, label, value }: { icon: typeof MapPin; label: string; value?: string | null }) {
+  return (
+    <div className="flex items-start gap-3 min-w-0">
+      <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
+        <Icon className="w-4 h-4" />
+      </div>
+      <div className="min-w-0">
+        <dt className="text-xs text-slate-500">{label}</dt>
+        <dd className={`text-sm mt-0.5 break-words ${value ? 'font-semibold text-slate-900' : 'text-slate-400'}`}>
+          {value || 'Not specified'}
+        </dd>
+      </div>
+    </div>
+  );
+}
+
+function PendingFollowUp({ item, overdue, disabled, onStatus, onEdit }: {
+  item: FollowUpItem;
+  overdue: boolean;
+  disabled: boolean;
+  onStatus: (status: 'COMPLETED' | 'CANCELLED') => void;
+  onEdit: () => void;
+}) {
+  return (
+    <div className={`border rounded-xl p-3.5 ${overdue ? 'bg-red-50/60 border-red-200' : 'bg-white border-slate-200'}`}>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm font-semibold text-slate-900">{FOLLOW_UP_TYPES[item.type] || item.type}</p>
+        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${overdue ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+          {overdue ? 'Overdue' : 'Upcoming'}
+        </span>
+      </div>
+      <p className={`text-xs mt-0.5 ${overdue ? 'text-red-700' : 'text-slate-500'}`}>{formatDateTime(item.scheduledFor)}</p>
+      {item.notes && <p className="text-sm text-slate-700 mt-2 whitespace-pre-wrap break-words">{item.notes}</p>}
+      {item.employee && (
+        <p className="text-xs text-slate-500 mt-1">Assigned to {item.employee.firstName} {item.employee.lastName}</p>
+      )}
+      <div className="flex items-center gap-1 mt-3">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onStatus('COMPLETED')}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
+        >
+          <Check className="w-3.5 h-3.5" /> Complete
+        </button>
+        <button
+          type="button"
+          onClick={onEdit}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+        >
+          <Edit className="w-3.5 h-3.5" /> Reschedule
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onStatus('CANCELLED')}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors disabled:opacity-50"
+        >
+          <XCircle className="w-3.5 h-3.5" /> Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -379,7 +471,7 @@ export default function EnquiryDetail() {
     const now = new Date();
     now.setDate(now.getDate() + 1);
     now.setHours(10, 0, 0, 0);
-    const defaultDatetime = now.toISOString().slice(0, 16);
+    const defaultDatetime = toDateTimeInput(now);
 
     setFollowUpFormData({
       type: 'CALL',
@@ -393,12 +485,10 @@ export default function EnquiryDetail() {
   const handleEditFollowUp = (item: FollowUpItem) => {
     setIsEditFollowUpMode(true);
     setEditingFollowUpId(item.id);
-    const dateObj = new Date(item.scheduledFor);
-    const datetimeLocal = dateObj.toISOString().slice(0, 16);
 
     setFollowUpFormData({
       type: item.type,
-      scheduledFor: datetimeLocal,
+      scheduledFor: toDateTimeInput(item.scheduledFor),
       employeeId: item.employeeId || employees[0]?.id || '',
       notes: item.notes || '',
     });
@@ -412,10 +502,11 @@ export default function EnquiryDetail() {
       return;
     }
 
+    const payload = { ...followUpFormData, scheduledFor: fromDateTimeInput(followUpFormData.scheduledFor) };
     if (isEditFollowUpMode && editingFollowUpId) {
-      updateFollowUpMutation.mutate({ followUpId: editingFollowUpId, payload: followUpFormData });
+      updateFollowUpMutation.mutate({ followUpId: editingFollowUpId, payload });
     } else {
-      scheduleFollowUpMutation.mutate(followUpFormData);
+      scheduleFollowUpMutation.mutate(payload);
     }
   };
 
@@ -437,12 +528,27 @@ export default function EnquiryDetail() {
   const now = new Date();
   const followUps = enquiry.followUps || [];
 
-  const overdueFollowUps = followUps.filter(f => f.status === 'PENDING' && new Date(f.scheduledFor) < now);
-  const upcomingFollowUps = followUps.filter(f => f.status === 'PENDING' && new Date(f.scheduledFor) >= now);
-  const completedFollowUps = followUps.filter(f => f.status !== 'PENDING');
+  const byDate = (a: FollowUpItem, b: FollowUpItem) => +new Date(a.scheduledFor) - +new Date(b.scheduledFor);
+  const pendingFollowUps = followUps.filter(f => f.status === 'PENDING').sort(byDate);
+  const completedFollowUps = followUps.filter(f => f.status !== 'PENDING').sort((a, b) => byDate(b, a));
+
+  const { customer } = enquiry;
+  // The Meta importer fills a missing last name with the word "Lead"
+  const lastName = enquiry.source.endsWith('Lead Ad') && customer.lastName === 'Lead' ? '' : customer.lastName || '';
+  const customerName = `${customer.firstName} ${lastName}`.trim();
+  const customerEmail = isPlaceholderLeadEmail(customer.email) ? '' : customer.email;
+  const whatsappDigits = (customer.whatsappNumber || customer.phone || '').replace(/[^0-9]/g, '');
+
+  const leadMessage = parseLeadMessage(enquiry.message);
+  const formResponses = enquiry.formResponses?.length ? enquiry.formResponses : leadMessage?.answers;
+
+  const enquiryAssignee = enquiry.assignments?.[0]?.employee;
+  const leadAssignee = enquiry.salesLead?.assignedTo;
+  const assignee = enquiryAssignee || leadAssignee;
+  const assigneeName = assignee ? `${assignee.firstName} ${assignee.lastName}`.trim() : '';
 
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6">
+    <div className="max-w-7xl mx-auto p-4 sm:p-6">
       
       {/* Toast Feedback */}
       {feedback && (
@@ -457,143 +563,179 @@ export default function EnquiryDetail() {
         </div>
       )}
 
-      {/* Top Action Bar */}
-      <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <Link to="/admin/enquiries" className="flex items-center text-slate-500 hover:text-blue-600 font-medium transition-colors">
-          <ArrowLeft className="w-4 h-4 mr-2" /> Back to Enquiries
-        </Link>
-        <div className="flex space-x-3">
-          {enquiry.customer.phone && (
-            <a 
-              href={`https://wa.me/${enquiry.customer.phone.replace(/[^0-9]/g, '')}`} 
-              target="_blank" 
-              rel="noreferrer" 
-              className="bg-green-600 text-white px-4 py-2 rounded-lg font-medium shadow-sm hover:bg-green-700 flex items-center text-sm"
+      <Link to="/admin/enquiries" className="inline-flex items-center text-sm text-slate-500 hover:text-blue-600 font-medium transition-colors mb-4">
+        <ArrowLeft className="w-4 h-4 mr-2" /> Back to Enquiries
+      </Link>
+
+      {/* Customer header: who it is, how to reach them, where the enquiry stands */}
+      <div className={`${CARD} p-6 mb-6`}>
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
+          <div className="flex items-start gap-4 min-w-0">
+            <div className="w-14 h-14 rounded-full bg-blue-100 text-blue-700 text-lg font-bold hidden sm:flex items-center justify-center shrink-0">
+              {initialsOf(customerName)}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <h1 className="text-2xl font-bold text-slate-900 tracking-tight break-words">{customerName}</h1>
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                  enquiry.source.includes('WhatsApp')
+                    ? enquiry.source.includes('Organic')
+                      ? 'bg-slate-100 text-slate-700 border-slate-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}>
+                  {enquiry.source.replace(/_/g, ' ')}
+                </span>
+              </div>
+              <p className="text-sm text-slate-500 mt-1">
+                {enquiry.referenceNumber} · Received {formatDateTime(enquiry.createdAt)}
+              </p>
+              <div className="flex flex-wrap gap-x-5 gap-y-1.5 mt-3 text-sm">
+                <span className="inline-flex items-center gap-2 text-slate-700">
+                  <Phone className="w-4 h-4 text-slate-400 shrink-0" />
+                  {customer.phone || <span className="text-slate-400">No phone number</span>}
+                </span>
+                <span className="inline-flex items-center gap-2 text-slate-700 min-w-0">
+                  <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                  {customerEmail
+                    ? <a href={`mailto:${customerEmail}`} className="hover:text-blue-600 hover:underline break-all">{customerEmail}</a>
+                    : <span className="text-slate-400">No email provided</span>}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="shrink-0 lg:w-60">
+            <label htmlFor="enquiry-status" className="block text-xs text-slate-500 mb-1">Status</label>
+            <select
+              id="enquiry-status"
+              value={enquiry.status}
+              onChange={(e) => updateStatusMutation.mutate(e.target.value)}
+              disabled={updateStatusMutation.isPending}
+              className={`w-full border text-sm rounded-lg px-3 py-2.5 font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 ${
+                STATUS_STYLES[enquiry.status] || 'bg-blue-50 border-blue-200 text-blue-800'
+              }`}
             >
-              <MessageCircle className="w-4 h-4 mr-2" /> WhatsApp Client
+              <option value="NEW">New Lead</option>
+              <option value="CONTACTED">Contacted</option>
+              <option value="FOLLOW_UP">Follow-up Required</option>
+              <option value="REQUIREMENT_COLLECTION">Requirement Collection</option>
+              <option value="QUOTATION_PREPARATION">Quotation Prep</option>
+              <option value="QUOTATION_SENT">Quotation Sent</option>
+              <option value="CONVERTED">Converted (Won)</option>
+              <option value="NOT_INTERESTED">Not Interested</option>
+              <option value="LOST">Lost</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 mt-5 pt-5 border-t border-slate-100">
+          {customer.phone && (
+            <a
+              href={`tel:${customer.phone.replace(/[^0-9+]/g, '')}`}
+              className="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold hover:bg-blue-700 inline-flex items-center text-sm transition-colors"
+            >
+              <Phone className="w-4 h-4 mr-2" /> Call
             </a>
           )}
+          {whatsappDigits && (
+            <a
+              href={`https://wa.me/${whatsappDigits}`}
+              target="_blank"
+              rel="noreferrer"
+              className="bg-emerald-600 text-white px-4 py-2 rounded-lg font-semibold hover:bg-emerald-700 inline-flex items-center text-sm transition-colors"
+            >
+              <MessageCircle className="w-4 h-4 mr-2" /> WhatsApp
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={handleOpenScheduleModal}
+            className="bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-lg font-semibold text-sm inline-flex items-center transition-colors"
+          >
+            <Clock className="w-4 h-4 mr-2" /> Schedule Follow-up
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsNoteModalOpen(true)}
+            className="bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 px-4 py-2 rounded-lg font-semibold text-sm inline-flex items-center transition-colors"
+          >
+            <StickyNote className="w-4 h-4 mr-2" /> Add Note
+          </button>
           {canDeleteEnquiry && (
             <button
+              type="button"
               onClick={() => { setIsDeleteModalOpen(true); setDeleteError(null); }}
-              className="bg-white border border-red-200 text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg font-medium text-sm flex items-center shadow-sm transition-colors"
+              className="text-slate-500 hover:text-red-600 hover:bg-red-50 px-3 py-2 rounded-lg font-semibold text-sm inline-flex items-center transition-colors sm:ml-auto"
             >
-              <Trash2 className="w-4 h-4 mr-2" /> Delete Enquiry
+              <Trash2 className="w-4 h-4 mr-2" /> Delete
             </button>
           )}
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         
-        {/* Left Column: Details */}
-        <div className="w-full md:w-2/3 space-y-6">
+        {/* Left Column: Requirements, conversation, activity */}
+        <div className="lg:col-span-2 space-y-6 min-w-0">
           
-          {/* Main Info Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-            <div className="p-6 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <div>
-                <h1 className="text-2xl font-black text-slate-900 tracking-tight">{enquiry.referenceNumber}</h1>
-                <div className="flex flex-wrap items-center gap-2 mt-1">
-                  <span className="text-slate-500 font-medium text-sm">Source:</span>
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                    enquiry.source.includes('WhatsApp')
-                      ? enquiry.source.includes('Organic')
-                        ? 'bg-slate-100 text-slate-700 border border-slate-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-blue-50 text-blue-700 border border-blue-200'
-                  }`}>
-                    {enquiry.source.replace(/_/g, ' ')}
-                  </span>
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-500 uppercase">Status:</span>
-                <select 
-                  value={enquiry.status}
-                  onChange={(e) => updateStatusMutation.mutate(e.target.value)}
-                  disabled={updateStatusMutation.isPending}
-                  className="bg-white border border-slate-300 text-slate-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2.5 font-bold shadow-sm"
-                >
-                  <option value="NEW">New Lead</option>
-                  <option value="CONTACTED">Contacted</option>
-                  <option value="FOLLOW_UP">Follow-up Required</option>
-                  <option value="REQUIREMENT_COLLECTION">Requirement Collection</option>
-                  <option value="QUOTATION_PREPARATION">Quotation Prep</option>
-                  <option value="QUOTATION_SENT">Quotation Sent</option>
-                  <option value="CONVERTED">Converted (Won)</option>
-                  <option value="NOT_INTERESTED">Not Interested</option>
-                  <option value="LOST">Lost</option>
-                  <option value="CLOSED">Closed</option>
-                </select>
-              </div>
-            </div>
-            
-            <div className="p-6 space-y-6">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 mb-4 border-b border-slate-100 pb-2">Customer Information</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex items-start"><User className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Name</p><p className="font-bold text-slate-900">{enquiry.customer.firstName} {enquiry.customer.lastName || ''}</p></div></div>
-                  <div className="flex items-start"><Phone className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Phone</p><p className="font-medium text-slate-900">{enquiry.customer.phone || 'N/A'}</p></div></div>
-                  <div className="flex items-start"><Mail className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Email</p><p className="font-medium text-slate-900">{enquiry.customer.email}</p></div></div>
-                </div>
-              </div>
+          <section className={`${CARD} p-6`}>
+            <h2 className="text-base font-bold text-slate-900 mb-4">Trip Requirements</h2>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <Fact icon={MapPin} label="Package / destination" value={enquiry.package?.title || enquiry.destination || 'General Enquiry'} />
+              <Fact icon={Calendar} label="Travel date" value={enquiry.travelDate} />
+              <Fact icon={Users} label="Travellers" value={enquiry.travellerCount ? String(enquiry.travellerCount) : null} />
+              <Fact icon={Wallet} label="Budget / amount" value={enquiry.budgetRange} />
+            </dl>
 
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 mb-4 border-b border-slate-100 pb-2">Travel & Package Requirements</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-                  <div className="flex items-start"><MapPin className="w-5 h-5 text-blue-500 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Package / Destination</p><p className="font-bold text-blue-700">{enquiry.package?.title || enquiry.destination || 'General Enquiry'}</p></div></div>
-                  <div className="flex items-start"><Calendar className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Travel Date</p><p className="font-medium text-slate-900">{enquiry.travelDate || 'Not specified'}</p></div></div>
-                  <div className="flex items-start"><User className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Total Travellers</p><p className="font-medium text-slate-900">{enquiry.travellerCount ? `${enquiry.travellerCount} Travellers` : 'Not specified'}</p></div></div>
-                  <div className="flex items-start"><DollarSign className="w-5 h-5 text-emerald-600 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Calculated Budget / Amount</p><p className="font-black text-emerald-600 text-base">{enquiry.budgetRange || 'Not specified'}</p></div></div>
-                </div>
-
-                {/* Package Booking Breakdown Summary Card */}
-                {enquiry.message && enquiry.message.includes('PACKAGE BOOKING') ? (
-                  <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 shadow-md space-y-3 mt-4">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                        Website Package Booking Breakdown
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        Payment: PENDING
-                      </span>
+            {leadMessage ? (
+              <details className="group mt-5 border border-slate-200 rounded-xl">
+                <summary className="flex items-center justify-between cursor-pointer list-none [&::-webkit-details-marker]:hidden px-4 py-3 text-sm font-semibold text-slate-700">
+                  Ad and lead details
+                  <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" />
+                </summary>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3 px-4 py-4 border-t border-slate-200">
+                  {leadMessage.details.map(({ label, value }) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-xs text-slate-500">{label}</dt>
+                      <dd className="text-sm text-slate-800 break-words">
+                        {label === 'Lead Created' && !isNaN(Date.parse(value)) ? formatDateTime(value) : value}
+                      </dd>
                     </div>
-
-                    <pre className="text-xs font-mono text-slate-200 whitespace-pre-wrap leading-relaxed">
-                      {enquiry.message}
-                    </pre>
-                  </div>
-                ) : enquiry.message ? (
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 mt-4">
-                    <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-2">Message / Requirements</p>
-                    <p className="text-slate-700 text-sm whitespace-pre-wrap">{enquiry.message}</p>
-                  </div>
-                ) : null}
+                  ))}
+                </dl>
+              </details>
+            ) : enquiry.message?.includes('PACKAGE BOOKING') ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <p className="text-sm font-semibold text-slate-900">Website package booking</p>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Payment pending</span>
+                </div>
+                <p className="text-sm text-slate-700 whitespace-pre-wrap break-words leading-relaxed">{enquiry.message}</p>
               </div>
+            ) : enquiry.message ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mt-5">
+                <p className="text-xs text-slate-500 mb-1.5">Message</p>
+                <p className="text-sm text-slate-700 whitespace-pre-wrap break-words leading-relaxed">{enquiry.message}</p>
+              </div>
+            ) : null}
 
-              <LeadFormResponses source={enquiry.source} responses={enquiry.formResponses} />
-            </div>
-          </div>
+            <LeadFormResponses source={enquiry.source} responses={formResponses} />
+          </section>
 
           {/* WhatsApp / Omni Channel Conversation History Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-            <div className="p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 bg-emerald-100 text-emerald-700 rounded-lg">
-                  <MessageCircle className="w-4 h-4" />
-                </div>
-                <h3 className="font-bold text-slate-900 text-sm">
-                  WhatsApp Conversation History ({enquiry.messages?.length || 0})
-                </h3>
-              </div>
-              <span className="text-[11px] font-bold text-slate-500">
-                Client: {enquiry.customer?.whatsappNumber || enquiry.customer?.phone || 'No phone recorded'}
+          <section className={`${CARD} overflow-hidden`}>
+            <div className="px-6 pt-6 pb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-emerald-600" /> WhatsApp Conversation ({enquiry.messages?.length || 0})
+              </h2>
+              <span className="text-xs text-slate-500">
+                {customer.whatsappNumber || customer.phone || 'No phone recorded'}
               </span>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="px-6 pb-6 space-y-4">
               {/* Message Thread List */}
               <div className="max-h-72 overflow-y-auto space-y-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
                 {(!enquiry.messages || enquiry.messages.length === 0) ? (
@@ -634,7 +776,7 @@ export default function EnquiryDetail() {
               {/* Messaging Controls: Freeform vs WhatsApp Template */}
               <div className="border-t border-slate-100 pt-3 space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-700">Send Mode:</span>
                     <button
                       type="button"
@@ -753,245 +895,168 @@ export default function EnquiryDetail() {
                 </p>
               </div>
             </div>
-          </div>
+          </section>
+
+          <section className={`${CARD} p-6`}>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-5">
+              <Activity className="w-4 h-4 text-slate-500" /> Activity Timeline
+            </h2>
+            <div className="max-h-[600px] overflow-y-auto p-1 pb-8">
+              <Timeline events={timelineEvents} loading={isLoadingTimeline} light />
+            </div>
+          </section>
         </div>
         
-        {/* Right Column: Follow-ups, Assignments, Notes */}
-        <div className="w-full md:w-1/3 space-y-6">
-          
+        {/* Right Column: Follow-ups, Notes, Assignment */}
+        <div className="space-y-6 min-w-0">
+
           {/* Assignment Ownership Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <UserCheck className="w-4 h-4 text-blue-600" />
-                <span>Assigned Sales Executive</span>
-              </h3>
-              {canManageAssignments && (
+          <section className={`${CARD} p-6`}>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-slate-500" /> Sales Executive
+              </h2>
+              {canManageAssignments && assignee && (
                 <button
+                  type="button"
                   onClick={() => setIsAssignModalOpen(true)}
-                  className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline"
+                  className="text-sm font-semibold text-blue-600 hover:text-blue-800 hover:underline"
                 >
-                  {enquiry.assignments?.length || enquiry.salesLead?.assignedTo ? 'Reassign' : 'Assign'}
+                  Reassign
                 </button>
               )}
             </div>
 
-            {enquiry.assignments && enquiry.assignments.length > 0 && enquiry.assignments[0].employee ? (
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900 text-sm">
-                    {enquiry.assignments[0].employee.firstName} {enquiry.assignments[0].employee.lastName}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
-                    Enquiry Assignee
-                  </span>
+            {assignee ? (
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-600 text-sm font-bold flex items-center justify-center shrink-0">
+                  {initialsOf(assigneeName)}
                 </div>
-                {enquiry.salesLead?.assignedTo && (
-                  <p className="text-[11px] text-slate-500">
-                    Synchronized Lead: {enquiry.salesLead.assignedTo.firstName} {enquiry.salesLead.assignedTo.lastName}
-                  </p>
-                )}
-              </div>
-            ) : enquiry.salesLead?.assignedTo ? (
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900 text-sm">
-                    {enquiry.salesLead.assignedTo.firstName} {enquiry.salesLead.assignedTo.lastName}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
-                    {enquiry.salesLead.assignmentType === 'AUTO' ? 'Auto-Assigned Lead' : 'Lead Assignee'}
-                  </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 break-words">{assigneeName}</p>
+                  {!enquiryAssignee ? (
+                    <p className="text-xs text-slate-500">
+                      {enquiry.salesLead?.assignmentType === 'AUTO' ? 'Auto-assigned from sales lead' : 'Assigned on the sales lead'}
+                    </p>
+                  ) : leadAssignee && leadAssignee.id !== enquiryAssignee.id ? (
+                    <p className="text-xs text-amber-700">
+                      Sales lead is with {leadAssignee.firstName} {leadAssignee.lastName}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             ) : (
-              <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-4 text-center space-y-2">
-                <p className="text-xs font-bold text-amber-800">Currently Unassigned</p>
-                <p className="text-[11px] text-amber-600">
-                  This enquiry is currently in the Sales Manager unassigned queue.
-                </p>
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+                <p className="text-sm font-semibold text-amber-900">Unassigned</p>
+                <p className="text-xs text-amber-800 mt-1">Waiting in the Sales Manager queue.</p>
                 {canManageAssignments && (
                   <button
+                    type="button"
                     onClick={() => setIsAssignModalOpen(true)}
-                    className="mt-1 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-2xs transition-colors"
+                    className="mt-3 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition-colors"
                   >
                     Assign to Executive
                   </button>
                 )}
               </div>
             )}
-          </div>
+          </section>
 
           {/* Follow-ups Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center">
-                <Clock className="w-5 h-5 mr-2 text-blue-600" /> Follow-ups
-              </h3>
-              <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">
-                {overdueFollowUps.length + upcomingFollowUps.length} Pending
-              </span>
+          <section className={`${CARD} p-6`}>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-slate-500" /> Follow-ups
+                {pendingFollowUps.length > 0 && (
+                  <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                    {pendingFollowUps.length} pending
+                  </span>
+                )}
+              </h2>
+              <button
+                type="button"
+                onClick={handleOpenScheduleModal}
+                className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-blue-800 hover:underline shrink-0"
+              >
+                <Plus className="w-4 h-4" /> Schedule
+              </button>
             </div>
 
-            <button 
-              onClick={handleOpenScheduleModal}
-              className="w-full bg-blue-50 border border-blue-200 text-blue-700 font-bold py-2.5 rounded-xl hover:bg-blue-100 transition-colors flex items-center justify-center mb-6 shadow-sm"
-            >
-              <Plus className="w-4 h-4 mr-2" /> Schedule Follow-up
-            </button>
-
-            {/* Overdue Section */}
-            {overdueFollowUps.length > 0 && (
-              <div className="mb-6 space-y-3">
-                <p className="text-xs font-bold text-red-600 uppercase tracking-wider flex items-center">
-                  <AlertCircle className="w-3.5 h-3.5 mr-1" /> Overdue ({overdueFollowUps.length})
-                </p>
-                {overdueFollowUps.map(item => (
-                  <div key={item.id} className="bg-red-50 border border-red-200 p-3 rounded-xl space-y-2">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="px-2 py-0.5 bg-red-200 text-red-800 text-[10px] font-bold rounded uppercase">
-                          {item.type}
-                        </span>
-                        <p className="text-xs font-bold text-red-900 mt-1">
-                          {new Date(item.scheduledFor).toLocaleString()}
-                        </p>
-                      </div>
-                      <div className="flex gap-1">
-                        <button 
-                          title="Mark Complete" 
-                          onClick={() => updateFollowUpMutation.mutate({ followUpId: item.id, payload: { status: 'COMPLETED' } })}
-                          className="p-1 text-slate-500 hover:text-green-700 hover:bg-green-100 rounded"
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-                        <button 
-                          title="Cancel Follow-up" 
-                          onClick={() => updateFollowUpMutation.mutate({ followUpId: item.id, payload: { status: 'CANCELLED' } })}
-                          className="p-1 text-slate-500 hover:text-red-700 hover:bg-red-100 rounded"
-                        >
-                          <XCircle className="w-4 h-4" />
-                        </button>
-                        <button 
-                          title="Edit / Reschedule" 
-                          onClick={() => handleEditFollowUp(item)}
-                          className="p-1 text-slate-500 hover:text-blue-700 hover:bg-blue-100 rounded"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                    {item.notes && <p className="text-xs text-red-700">{item.notes}</p>}
-                    {item.employee && <p className="text-[11px] text-red-600 font-medium">Assigned: {item.employee.firstName} {item.employee.lastName}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Upcoming Section */}
-            {upcomingFollowUps.length > 0 && (
-              <div className="mb-6 space-y-3">
-                <p className="text-xs font-bold text-amber-600 uppercase tracking-wider flex items-center">
-                  <Calendar className="w-3.5 h-3.5 mr-1" /> Upcoming ({upcomingFollowUps.length})
-                </p>
-                {upcomingFollowUps.map(item => (
-                  <div key={item.id} className="bg-amber-50 border border-amber-200 p-3 rounded-xl space-y-2">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="px-2 py-0.5 bg-amber-200 text-amber-800 text-[10px] font-bold rounded uppercase">
-                          {item.type}
-                        </span>
-                        <p className="text-xs font-bold text-amber-900 mt-1">
-                          {new Date(item.scheduledFor).toLocaleString()}
-                        </p>
-                      </div>
-                      <div className="flex gap-1">
-                        <button 
-                          title="Mark Complete" 
-                          onClick={() => updateFollowUpMutation.mutate({ followUpId: item.id, payload: { status: 'COMPLETED' } })}
-                          className="p-1 text-slate-500 hover:text-green-700 hover:bg-green-100 rounded"
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-                        <button 
-                          title="Cancel Follow-up" 
-                          onClick={() => updateFollowUpMutation.mutate({ followUpId: item.id, payload: { status: 'CANCELLED' } })}
-                          className="p-1 text-slate-500 hover:text-red-700 hover:bg-red-100 rounded"
-                        >
-                          <XCircle className="w-4 h-4" />
-                        </button>
-                        <button 
-                          title="Edit / Reschedule" 
-                          onClick={() => handleEditFollowUp(item)}
-                          className="p-1 text-slate-500 hover:text-blue-700 hover:bg-blue-100 rounded"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                    {item.notes && <p className="text-xs text-amber-800">{item.notes}</p>}
-                    {item.employee && <p className="text-[11px] text-amber-700 font-medium">Assigned: {item.employee.firstName} {item.employee.lastName}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Completed Section */}
-            {completedFollowUps.length > 0 && (
+            {pendingFollowUps.length > 0 ? (
               <div className="space-y-3">
-                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Completed / History ({completedFollowUps.length})</p>
-                {completedFollowUps.map(item => (
-                  <div key={item.id} className="bg-slate-50 border border-slate-200 p-3 rounded-xl opacity-75">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                      <span className={`px-2 py-0.5 text-[10px] font-bold rounded uppercase ${
-                        item.status === 'COMPLETED' ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-600'
-                      }`}>
-                        {item.status} ({item.type})
-                      </span>
-                      <span className="text-[10px] text-slate-500">{new Date(item.scheduledFor).toLocaleDateString()}</span>
-                    </div>
-                    {item.notes && <p className="text-xs text-slate-600 mt-1">{item.notes}</p>}
-                  </div>
+                {pendingFollowUps.map(item => (
+                  <PendingFollowUp
+                    key={item.id}
+                    item={item}
+                    overdue={new Date(item.scheduledFor) < now}
+                    disabled={updateFollowUpMutation.isPending}
+                    onStatus={(status) => updateFollowUpMutation.mutate({ followUpId: item.id, payload: { status } })}
+                    onEdit={() => handleEditFollowUp(item)}
+                  />
                 ))}
               </div>
+            ) : (
+              <p className="text-sm text-slate-500">
+                {followUps.length === 0 ? 'No follow-ups scheduled yet.' : 'Nothing pending. Schedule the next follow-up.'}
+              </p>
             )}
 
-            {followUps.length === 0 && (
-              <p className="text-xs text-slate-400 text-center py-4">No follow-ups scheduled yet.</p>
+            {completedFollowUps.length > 0 && (
+              <div className="mt-5 pt-4 border-t border-slate-100">
+                <p className="text-xs text-slate-500 mb-3">History ({completedFollowUps.length})</p>
+                <ul className="space-y-3">
+                  {completedFollowUps.map(item => (
+                    <li key={item.id} className="flex items-start gap-2.5">
+                      {item.status === 'COMPLETED'
+                        ? <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" />
+                        : <XCircle className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" />}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="text-sm font-medium text-slate-800">
+                            {FOLLOW_UP_TYPES[item.type] || item.type}
+                            {item.status !== 'COMPLETED' && (
+                              <span className="text-slate-500 font-normal"> · {item.status.charAt(0) + item.status.slice(1).toLowerCase()}</span>
+                            )}
+                          </p>
+                          <span className="text-xs text-slate-500 shrink-0">{formatDate(item.scheduledFor)}</span>
+                        </div>
+                        {item.notes && <p className="text-sm text-slate-600 whitespace-pre-wrap break-words">{item.notes}</p>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
-          </div>
+          </section>
 
           {/* Internal Notes Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
-            <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center justify-between">
-              Internal Notes 
-              <button onClick={() => setIsNoteModalOpen(true)} className="text-xs text-blue-600 font-bold hover:underline">+ Add Note</button>
-            </h3>
-            <div className="space-y-4 max-h-60 overflow-y-auto">
-              {enquiry.notes.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-2">No notes added yet.</p>
-              ) : (
-                enquiry.notes.map((note) => (
-                  <div key={note.id} className="border-l-2 border-blue-500 pl-4 py-1">
-                    <p className="text-[11px] text-slate-400">{new Date(note.createdAt).toLocaleString()}</p>
-                    <p className="text-sm text-slate-700 mt-0.5 whitespace-pre-wrap">{note.text}</p>
-                  </div>
-                ))
-              )}
+          <section className={`${CARD} p-6`}>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <StickyNote className="w-4 h-4 text-slate-500" /> Internal Notes
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsNoteModalOpen(true)}
+                className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-blue-800 hover:underline"
+              >
+                <Plus className="w-4 h-4" /> Add
+              </button>
             </div>
-          </div>
+            {enquiry.notes.length === 0 ? (
+              <p className="text-sm text-slate-500">No notes added yet.</p>
+            ) : (
+              <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                {enquiry.notes.map((note) => (
+                  <li key={note.id} className="py-3 first:pt-0 last:pb-0">
+                    <p className="text-sm text-slate-800 whitespace-pre-wrap break-words">{note.text}</p>
+                    <p className="text-xs text-slate-500 mt-1">{formatDateTime(note.createdAt)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-        </div>
-      </div>
-
-      {/* Unified Timeline */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden mb-8">
-        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900 flex items-center gap-2">
-            <Activity className="w-4 h-4 text-emerald-600" /> Activity Timeline
-          </h3>
-        </div>
-        <div className="p-6 max-h-[600px] overflow-y-auto bg-slate-900">
-          <Timeline events={timelineEvents} loading={isLoadingTimeline} />
         </div>
       </div>
 

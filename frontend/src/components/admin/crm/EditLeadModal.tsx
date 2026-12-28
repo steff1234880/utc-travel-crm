@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../services/api';
+import { toDateTimeInput, fromDateTimeInput } from '../../../utils/timeUtils';
 
 interface EditLeadModalProps {
   isOpen: boolean;
@@ -30,17 +31,6 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
         ? lead.followUps.find((f: any) => f.status === 'PENDING') || lead.followUps[0]
         : null;
 
-      let formattedDate = '';
-      if (pendingFollowUp?.scheduledFor) {
-        try {
-          const d = new Date(pendingFollowUp.scheduledFor);
-          if (!isNaN(d.getTime())) {
-            const offset = d.getTimezoneOffset() * 60000;
-            formattedDate = new Date(d.getTime() - offset).toISOString().slice(0, 16);
-          }
-        } catch {}
-      }
-
       const initial = {
         title: lead.title || '',
         source: lead.source || '',
@@ -49,7 +39,7 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
         lastName: lead.customer?.lastName || '',
         email: lead.customer?.email || '',
         phone: lead.customer?.phone || '',
-        followUpDate: formattedDate,
+        followUpDate: toDateTimeInput(pendingFollowUp?.scheduledFor),
         notes: pendingFollowUp?.notes || ''
       };
       setFormData(initial);
@@ -68,7 +58,7 @@ const EditLeadModal: React.FC<EditLeadModalProps> = ({ isOpen, onClose, onSucces
     setLoading(true);
 
     try {
-      await api.patch(`/crm/leads/${lead.id}`, formData);
+      await api.patch(`/crm/leads/${lead.id}`, { ...formData, followUpDate: fromDateTimeInput(formData.followUpDate) });
       onSuccess();
     } catch (error: any) {
       console.error('Failed to update lead', error);
