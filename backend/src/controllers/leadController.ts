@@ -371,6 +371,10 @@ export const updateLeadStage = async (req: Request, res: Response) => {
   }
 };
 
+/** Follow-up time for activity text, in the company's time zone rather than the server's. */
+const formatFollowUpTime = (d: Date) =>
+  d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+
 const createFollowUpSchema = z.object({
   type: z.string().min(1),
   notes: z.string().optional(),
@@ -438,7 +442,7 @@ export const createFollowUp = async (req: Request, res: Response) => {
         salesLeadId: id,
         employeeId: assignedEmpId,
         action: 'FOLLOWUP_SCHEDULED',
-        description: `Follow-up (${followUp.type}) scheduled for ${followUp.scheduledFor.toLocaleString()}${followUp.notes ? `: ${followUp.notes}` : ''}`
+        description: `Follow-up (${followUp.type}) scheduled for ${formatFollowUpTime(followUp.scheduledFor)}${followUp.notes ? `: ${followUp.notes}` : ''}`
       }
     }).catch(() => {});
 
@@ -638,7 +642,7 @@ export const updateLead = async (req: Request, res: Response) => {
                   salesLeadId: id as string,
                   employeeId: assignedEmpId,
                   action: 'FOLLOWUP_UPDATED',
-                  description: `Follow-up updated${validFollowUpDate ? ` for ${validFollowUpDate.toLocaleString()}` : ''}${trimmedNotes ? `: ${trimmedNotes}` : ''}`
+                  description: `Follow-up updated${validFollowUpDate ? ` for ${formatFollowUpTime(validFollowUpDate)}` : ''}${trimmedNotes ? `: ${trimmedNotes}` : ''}`
                 }
               });
             }
@@ -661,7 +665,7 @@ export const updateLead = async (req: Request, res: Response) => {
                 salesLeadId: id as string,
                 employeeId: assignedEmpId,
                 action: 'FOLLOWUP_SCHEDULED',
-                description: `Follow-up scheduled${validFollowUpDate ? ` for ${validFollowUpDate.toLocaleString()}` : ''}${trimmedNotes ? `: ${trimmedNotes}` : ''}`
+                description: `Follow-up scheduled${validFollowUpDate ? ` for ${formatFollowUpTime(validFollowUpDate)}` : ''}${trimmedNotes ? `: ${trimmedNotes}` : ''}`
               }
             });
           }
