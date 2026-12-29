@@ -3,14 +3,14 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../../services/api';
 import { 
-  ArrowLeft, User, Phone, Mail, Calendar, MapPin, DollarSign, Clock, 
+  ArrowLeft, Phone, Mail, Calendar, Clock, StickyNote, FileText,
   MessageCircle, Plus, CheckCircle2, XCircle, AlertCircle, Edit, Check, Trash2, Activity, UserCheck 
 } from 'lucide-react';
 import { Timeline, TimelineEvent } from '../../../components/common/Timeline';
 import { timelineService } from '../../../services/timelineService';
 import { useAuth } from '../../../context/AuthContext';
 import EnquiryAssignmentModal from '../../../components/admin/crm/EnquiryAssignmentModal';
-import LeadFormResponses, { LeadFormResponse } from '../../../components/admin/crm/LeadFormResponses';
+import LeadFormResponses, { LEAD_AD_SOURCES, LeadFormResponse } from '../../../components/admin/crm/LeadFormResponses';
 
 interface FollowUpItem {
   id: string;
@@ -70,6 +70,11 @@ interface EnquiryDetailData {
   }>;
   formResponses?: LeadFormResponse[];
 }
+
+/** Addresses the CRM generates when a lead gave no email (e.g. lead.123@facebook.utctravel.com). */
+const GENERATED_EMAIL = /@(facebook|instagram|whatsapp)\.utctravel\.com$/i;
+
+const CARD = 'bg-white rounded-2xl shadow-sm border border-slate-100';
 
 function VoiceMessagePlayer({ messageId }: { messageId: string }) {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -437,16 +442,36 @@ export default function EnquiryDetail() {
   const now = new Date();
   const followUps = enquiry.followUps || [];
 
+  const { customer } = enquiry;
+  const customerName = `${customer.firstName} ${customer.lastName || ''}`.trim();
+  const initials = `${customer.firstName?.[0] || ''}${customer.lastName?.[0] || ''}`.toUpperCase();
+  const customerEmail = customer.email && !GENERATED_EMAIL.test(customer.email) ? customer.email : null;
+  // The lead form submission itself is stored as a message row; it is shown under form responses, not in the chat.
+  const chatMessages = (enquiry.messages || []).filter(m => m.platform !== 'META_LEADGEN');
+
+  // Ad leads show their form responses instead; everything else shows what was submitted with the enquiry.
+  const isAdLead = LEAD_AD_SOURCES.includes(enquiry.source) || !!enquiry.formResponses?.length;
+  const destination = enquiry.destination === 'General Enquiry' ? undefined : enquiry.destination;
+  const submittedDetails = isAdLead ? [] : [
+    { label: 'Package / Destination', value: enquiry.package?.title || destination },
+    { label: 'Travel Date', value: enquiry.travelDate },
+    { label: 'Travellers', value: enquiry.travellerCount ? String(enquiry.travellerCount) : undefined },
+    { label: 'Budget / Amount', value: enquiry.budgetRange },
+    { label: 'Message', value: enquiry.message, wide: true },
+    // Website enquiries store the same booking breakdown in both fields; show it once.
+    { label: 'Special Requests', value: enquiry.specialRequests === enquiry.message ? undefined : enquiry.specialRequests, wide: true },
+  ].filter(d => d.value?.trim());
+
   const overdueFollowUps = followUps.filter(f => f.status === 'PENDING' && new Date(f.scheduledFor) < now);
   const upcomingFollowUps = followUps.filter(f => f.status === 'PENDING' && new Date(f.scheduledFor) >= now);
   const completedFollowUps = followUps.filter(f => f.status !== 'PENDING');
 
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6">
+    <div className="max-w-7xl mx-auto p-4 sm:p-6 flex flex-col gap-6">
       
       {/* Toast Feedback */}
       {feedback && (
-        <div className={`mb-6 p-4 rounded-xl flex items-center justify-between shadow-sm ${
+        <div className={`p-4 rounded-xl flex items-center justify-between shadow-sm ${
           feedback.type === 'success' ? 'bg-green-50 text-green-800 border border-green-200' : 'bg-red-50 text-red-800 border border-red-200'
         }`}>
           <div className="flex items-center">
@@ -458,11 +483,11 @@ export default function EnquiryDetail() {
       )}
 
       {/* Top Action Bar */}
-      <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <Link to="/admin/enquiries" className="flex items-center text-slate-500 hover:text-blue-600 font-medium transition-colors">
           <ArrowLeft className="w-4 h-4 mr-2" /> Back to Enquiries
         </Link>
-        <div className="flex space-x-3">
+        <div className="flex flex-wrap gap-3">
           {enquiry.customer.phone && (
             <a 
               href={`https://wa.me/${enquiry.customer.phone.replace(/[^0-9]/g, '')}`} 
@@ -484,124 +509,118 @@ export default function EnquiryDetail() {
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-6">
-        
-        {/* Left Column: Details */}
-        <div className="w-full md:w-2/3 space-y-6">
-          
-          {/* Main Info Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-            <div className="p-6 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <div>
-                <h1 className="text-2xl font-black text-slate-900 tracking-tight">{enquiry.referenceNumber}</h1>
-                <div className="flex flex-wrap items-center gap-2 mt-1">
-                  <span className="text-slate-500 font-medium text-sm">Source:</span>
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                    enquiry.source.includes('WhatsApp')
-                      ? enquiry.source.includes('Organic')
-                        ? 'bg-slate-100 text-slate-700 border border-slate-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-blue-50 text-blue-700 border border-blue-200'
-                  }`}>
-                    {enquiry.source.replace(/_/g, ' ')}
-                  </span>
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-500 uppercase">Status:</span>
-                <select 
-                  value={enquiry.status}
-                  onChange={(e) => updateStatusMutation.mutate(e.target.value)}
-                  disabled={updateStatusMutation.isPending}
-                  className="bg-white border border-slate-300 text-slate-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2.5 font-bold shadow-sm"
-                >
-                  <option value="NEW">New Lead</option>
-                  <option value="CONTACTED">Contacted</option>
-                  <option value="FOLLOW_UP">Follow-up Required</option>
-                  <option value="REQUIREMENT_COLLECTION">Requirement Collection</option>
-                  <option value="QUOTATION_PREPARATION">Quotation Prep</option>
-                  <option value="QUOTATION_SENT">Quotation Sent</option>
-                  <option value="CONVERTED">Converted (Won)</option>
-                  <option value="NOT_INTERESTED">Not Interested</option>
-                  <option value="LOST">Lost</option>
-                  <option value="CLOSED">Closed</option>
-                </select>
-              </div>
+      {/* Customer Header */}
+      <section className={`${CARD} overflow-hidden`}>
+        <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-14 h-14 rounded-full bg-blue-100 text-blue-700 font-bold text-lg flex items-center justify-center shrink-0" aria-hidden="true">
+              {initials}
             </div>
-            
-            <div className="p-6 space-y-6">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 mb-4 border-b border-slate-100 pb-2">Customer Information</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex items-start"><User className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Name</p><p className="font-bold text-slate-900">{enquiry.customer.firstName} {enquiry.customer.lastName || ''}</p></div></div>
-                  <div className="flex items-start"><Phone className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Phone</p><p className="font-medium text-slate-900">{enquiry.customer.phone || 'N/A'}</p></div></div>
-                  <div className="flex items-start"><Mail className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Email</p><p className="font-medium text-slate-900">{enquiry.customer.email}</p></div></div>
-                </div>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold text-slate-900 tracking-tight break-words">{customerName}</h1>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1.5 text-sm text-slate-500">
+                <span className="font-medium text-slate-700">{enquiry.referenceNumber}</span>
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                  enquiry.source.includes('WhatsApp')
+                    ? enquiry.source.includes('Organic')
+                      ? 'bg-slate-100 text-slate-700 border-slate-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}>
+                  {enquiry.source.replace(/_/g, ' ')}
+                </span>
+                <span>Received {new Date(enquiry.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
               </div>
-
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 mb-4 border-b border-slate-100 pb-2">Travel & Package Requirements</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-                  <div className="flex items-start"><MapPin className="w-5 h-5 text-blue-500 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Package / Destination</p><p className="font-bold text-blue-700">{enquiry.package?.title || enquiry.destination || 'General Enquiry'}</p></div></div>
-                  <div className="flex items-start"><Calendar className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Travel Date</p><p className="font-medium text-slate-900">{enquiry.travelDate || 'Not specified'}</p></div></div>
-                  <div className="flex items-start"><User className="w-5 h-5 text-slate-400 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Total Travellers</p><p className="font-medium text-slate-900">{enquiry.travellerCount ? `${enquiry.travellerCount} Travellers` : 'Not specified'}</p></div></div>
-                  <div className="flex items-start"><DollarSign className="w-5 h-5 text-emerald-600 mr-3 shrink-0"/><div><p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Calculated Budget / Amount</p><p className="font-black text-emerald-600 text-base">{enquiry.budgetRange || 'Not specified'}</p></div></div>
-                </div>
-
-                {/* Package Booking Breakdown Summary Card */}
-                {enquiry.message && enquiry.message.includes('PACKAGE BOOKING') ? (
-                  <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 shadow-md space-y-3 mt-4">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                        Website Package Booking Breakdown
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        Payment: PENDING
-                      </span>
-                    </div>
-
-                    <pre className="text-xs font-mono text-slate-200 whitespace-pre-wrap leading-relaxed">
-                      {enquiry.message}
-                    </pre>
-                  </div>
-                ) : enquiry.message ? (
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 mt-4">
-                    <p className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-2">Message / Requirements</p>
-                    <p className="text-slate-700 text-sm whitespace-pre-wrap">{enquiry.message}</p>
-                  </div>
-                ) : null}
-              </div>
-
-              <LeadFormResponses source={enquiry.source} responses={enquiry.formResponses} />
             </div>
           </div>
 
-          {/* WhatsApp / Omni Channel Conversation History Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-            <div className="p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 bg-emerald-100 text-emerald-700 rounded-lg">
-                  <MessageCircle className="w-4 h-4" />
-                </div>
-                <h3 className="font-bold text-slate-900 text-sm">
-                  WhatsApp Conversation History ({enquiry.messages?.length || 0})
-                </h3>
+          <div className="w-full sm:w-64 shrink-0">
+            <label htmlFor="enquiry-status" className="block text-xs font-medium text-slate-500 mb-1">Status</label>
+            <select
+              id="enquiry-status"
+              value={enquiry.status}
+              onChange={(e) => updateStatusMutation.mutate(e.target.value)}
+              disabled={updateStatusMutation.isPending}
+              className="w-full bg-white border border-slate-300 text-slate-900 text-sm rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 p-2.5 font-bold shadow-sm disabled:opacity-50"
+            >
+              <option value="NEW">New Lead</option>
+              <option value="CONTACTED">Contacted</option>
+              <option value="FOLLOW_UP">Follow-up Required</option>
+              <option value="REQUIREMENT_COLLECTION">Requirement Collection</option>
+              <option value="QUOTATION_PREPARATION">Quotation Prep</option>
+              <option value="QUOTATION_SENT">Quotation Sent</option>
+              <option value="CONVERTED">Converted (Won)</option>
+              <option value="NOT_INTERESTED">Not Interested</option>
+              <option value="LOST">Lost</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+          </div>
+        </div>
+
+        {(customer.phone || customerEmail) && (
+          <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50 flex flex-col sm:flex-row sm:flex-wrap gap-x-10 gap-y-3">
+            {customer.phone && (
+              <a href={`tel:${customer.phone.replace(/[^0-9+]/g, '')}`} className="flex items-center gap-2.5 min-w-0 font-semibold text-slate-900 hover:text-blue-600 transition-colors">
+                <Phone className="w-4 h-4 text-blue-600 shrink-0" aria-label="Phone" />
+                <span className="break-all">{customer.phone}</span>
+              </a>
+            )}
+            {customerEmail && (
+              <a href={`mailto:${customerEmail}`} className="flex items-center gap-2.5 min-w-0 font-semibold text-slate-900 hover:text-blue-600 transition-colors">
+                <Mail className="w-4 h-4 text-blue-600 shrink-0" aria-label="Email" />
+                <span className="break-all">{customerEmail}</span>
+              </a>
+            )}
+          </div>
+        )}
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+
+        {/* Left Column: Form responses & conversation */}
+        <div className="lg:col-span-2 min-w-0 space-y-6">
+
+          <LeadFormResponses source={enquiry.source} responses={enquiry.formResponses} message={enquiry.message} />
+
+          {/* Submitted details for website, WhatsApp and other non-ad enquiries */}
+          {submittedDetails.length > 0 && (
+            <section className={`${CARD} overflow-hidden`}>
+              <div className="px-5 sm:px-6 py-4 border-b border-slate-100">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-blue-600 shrink-0" /> Submitted Details
+                </h2>
               </div>
-              <span className="text-[11px] font-bold text-slate-500">
-                Client: {enquiry.customer?.whatsappNumber || enquiry.customer?.phone || 'No phone recorded'}
-              </span>
+              <dl className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {submittedDetails.map(d => (
+                  <div key={d.label} className={`min-w-0 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 ${d.wide ? 'sm:col-span-2' : ''}`}>
+                    <dt className="text-xs text-slate-500 font-medium">{d.label}</dt>
+                    <dd className={`text-sm text-slate-900 whitespace-pre-wrap break-words mt-1 ${d.wide ? 'leading-relaxed' : 'font-semibold'}`}>{d.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+
+          {/* WhatsApp / Omni Channel Conversation History Card */}
+          <div className={`${CARD} overflow-hidden`}>
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <MessageCircle className="w-4 h-4 text-emerald-600" />
+                <h2 className="text-base font-bold text-slate-900">
+                  WhatsApp Conversation ({chatMessages.length})
+                </h2>
+              </div>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-5 sm:p-6 space-y-4">
               {/* Message Thread List */}
               <div className="max-h-72 overflow-y-auto space-y-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
-                {(!enquiry.messages || enquiry.messages.length === 0) ? (
+                {chatMessages.length === 0 ? (
                   <div className="text-center py-6 text-slate-400 text-xs">
                     No WhatsApp messages exchanged yet for this enquiry.
                   </div>
                 ) : (
-                  enquiry.messages.map((msg) => (
+                  chatMessages.map((msg) => (
                     <div
                       key={msg.id}
                       className={`flex flex-col ${msg.direction === 'OUTBOUND' ? 'items-end' : 'items-start'}`}
@@ -634,7 +653,7 @@ export default function EnquiryDetail() {
               {/* Messaging Controls: Freeform vs WhatsApp Template */}
               <div className="border-t border-slate-100 pt-3 space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-700">Send Mode:</span>
                     <button
                       type="button"
@@ -678,7 +697,7 @@ export default function EnquiryDetail() {
                       }}
                       placeholder="Type a WhatsApp reply to customer..."
                       disabled={isSendingWa}
-                      className="flex-1 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="flex-1 min-w-0 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                     <button
                       type="button"
@@ -731,7 +750,7 @@ export default function EnquiryDetail() {
                       </div>
                     </div>
 
-                    <div className="flex justify-between items-center pt-1">
+                    <div className="flex flex-wrap justify-between items-center gap-2 pt-1">
                       <span className="text-[10px] text-indigo-700">
                         Template messages bypass the 24-hour window per Meta Business messaging policy.
                       </span>
@@ -757,15 +776,15 @@ export default function EnquiryDetail() {
         </div>
         
         {/* Right Column: Follow-ups, Assignments, Notes */}
-        <div className="w-full md:w-1/3 space-y-6">
+        <div className="min-w-0 space-y-6">
           
           {/* Assignment Ownership Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+          <div className={`${CARD} p-5 sm:p-6`}>
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-blue-600" />
                 <span>Assigned Sales Executive</span>
-              </h3>
+              </h2>
               {canManageAssignments && (
                 <button
                   onClick={() => setIsAssignModalOpen(true)}
@@ -822,11 +841,11 @@ export default function EnquiryDetail() {
           </div>
 
           {/* Follow-ups Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center">
-                <Clock className="w-5 h-5 mr-2 text-blue-600" /> Follow-ups
-              </h3>
+          <div className={`${CARD} p-5 sm:p-6`}>
+            <div className="flex items-center justify-between gap-4 mb-4">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-blue-600" /> Follow-ups
+              </h2>
               <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">
                 {overdueFollowUps.length + upcomingFollowUps.length} Pending
               </span>
@@ -834,7 +853,7 @@ export default function EnquiryDetail() {
 
             <button 
               onClick={handleOpenScheduleModal}
-              className="w-full bg-blue-50 border border-blue-200 text-blue-700 font-bold py-2.5 rounded-xl hover:bg-blue-100 transition-colors flex items-center justify-center mb-6 shadow-sm"
+              className="w-full bg-blue-50 border border-blue-200 text-blue-700 text-sm font-bold py-2.5 rounded-xl hover:bg-blue-100 transition-colors flex items-center justify-center mb-4"
             >
               <Plus className="w-4 h-4 mr-2" /> Schedule Follow-up
             </button>
@@ -961,11 +980,11 @@ export default function EnquiryDetail() {
           </div>
 
           {/* Internal Notes Card */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
-            <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center justify-between">
-              Internal Notes 
+          <div className={`${CARD} p-5 sm:p-6`}>
+            <h2 className="text-base font-bold text-slate-900 mb-4 flex items-center justify-between">
+              <span className="flex items-center gap-2"><StickyNote className="w-4 h-4 text-blue-600" /> Internal Notes</span>
               <button onClick={() => setIsNoteModalOpen(true)} className="text-xs text-blue-600 font-bold hover:underline">+ Add Note</button>
-            </h3>
+            </h2>
             <div className="space-y-4 max-h-60 overflow-y-auto">
               {enquiry.notes.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-2">No notes added yet.</p>
@@ -984,11 +1003,11 @@ export default function EnquiryDetail() {
       </div>
 
       {/* Unified Timeline */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden mb-8">
-        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900 flex items-center gap-2">
-            <Activity className="w-4 h-4 text-emerald-600" /> Activity Timeline
-          </h3>
+      <div className={`${CARD} overflow-hidden`}>
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Activity className="w-4 h-4 text-blue-600" /> Activity Timeline
+          </h2>
         </div>
         <div className="p-6 max-h-[600px] overflow-y-auto bg-slate-900">
           <Timeline events={timelineEvents} loading={isLoadingTimeline} />
